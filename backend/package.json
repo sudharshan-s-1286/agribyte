@@ -1,0 +1,35 @@
+{
+  "name": "agribyte-backend",
+  "version": "0.1.0",
+  "description": "AgriByte Rural Manufacturing ERP backend (M0 + M1)",
+  "type": "module",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "vitest run --pool=forks --poolOptions.forks.singleFork",
+    "test:watch": "vitest --pool=forks --poolOptions.forks.singleFork",
+    "seed:users": "node src/seed/seedUsers.js",
+    "db:indexes": "node src/seed/syncIndexes.js",
+    "seed:m2": "node src/seed/seedMasterData.js",
+    "seed:m3": "node src/seed/seedOpeningInventory.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^7.2.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^8.24.13",
+    "pino": "^9.14.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.0.0",
+    "supertest": "^7.3.2",
+    "vitest": "^3.2.7"
+  }
+}

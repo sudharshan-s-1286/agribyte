@@ -1,0 +1,92 @@
+{
+  "description": "Golden fixture for the rule-based inventory recommendation. Node computeMaterialPlan and the FastAPI mirror must return these exact numeric fields.",
+  "request": {
+    "orderQty": 1,
+    "items": [
+      {
+        "materialId": "000000000000000000000001",
+        "code": "RM-YARN40",
+        "name": "Cotton yarn 40s",
+        "unit": "kg",
+        "requiredQty": 31.5,
+        "available": 15,
+        "reorderLevel": 10,
+        "packSize": 5
+      },
+      {
+        "materialId": "000000000000000000000002",
+        "code": "RM-DYE-RX",
+        "name": "Reactive dye",
+        "unit": "kg",
+        "requiredQty": 1.32,
+        "available": 2.5,
+        "reorderLevel": 2,
+        "packSize": 1
+      },
+      {
+        "materialId": "000000000000000000000003",
+        "code": "RM-BORD",
+        "name": "Border thread",
+        "unit": "kg",
+        "requiredQty": 2.1,
+        "available": 3,
+        "reorderLevel": 1,
+        "packSize": 0.5
+      },
+      {
+        "materialId": "000000000000000000000004",
+        "code": "RM-BAG",
+        "name": "Packaging bag",
+        "unit": "pc",
+        "requiredQty": 100,
+        "available": 60,
+        "reorderLevel": 20,
+        "packSize": 50
+      }
+    ]
+  },
+  "expected": {
+    "items": [
+      {
+        "materialId": "000000000000000000000001",
+        "code": "RM-YARN40",
+        "requiredQty": 31.5,
+        "available": 15,
+        "shortage": 16.5,
+        "projectedAfter": -16.5,
+        "status": "SHORTAGE",
+        "recommendedQty": 30
+      },
+      {
+        "materialId": "000000000000000000000002",
+        "code": "RM-DYE-RX",
+        "requiredQty": 1.32,
+        "available": 2.5,
+        "shortage": 0,
+        "projectedAfter": 1.18,
+        "status": "BELOW_REORDER",
+        "recommendedQty": 1
+      },
+      {
+        "materialId": "000000000000000000000003",
+        "code": "RM-BORD",
+        "requiredQty": 2.1,
+        "available": 3,
+        "shortage": 0,
+        "projectedAfter": 0.9,
+        "status": "BELOW_REORDER",
+        "recommendedQty": 0.5
+      },
+      {
+        "materialId": "000000000000000000000004",
+        "code": "RM-BAG",
+        "requiredQty": 100,
+        "available": 60,
+        "shortage": 40,
+        "projectedAfter": -40,
+        "status": "SHORTAGE",
+        "recommendedQty": 100
+      }
+    ]
+  }
+}

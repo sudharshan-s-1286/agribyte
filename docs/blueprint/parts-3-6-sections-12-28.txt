@@ -1,0 +1,1863 @@
+# PART 3 — SECTIONS 12–14
+
+**Corrections to Parts 1–2.** I found these inconsistencies while reading both parts. Everything below follows the corrected rule.
+
+| # | Where | Issue | Correction used |
+|---|---|---|---|
+| C1 | Part 2 §7.2 steps 5–6 | The reservation at confirm lowers `available`. Running the recommendation formula afterwards would double-count the order's own reservation. | The plan and `recommendedQty` are computed once from **pre-reservation availability** (`available + reservedForThisOrder`) and stored in `order.materialPlan`. PO prefill reads that snapshot. |
+| C2 | Part 2 §8 | The A-chain is labelled "≈ 17 h", but the line items sum to **24.5 builder-hours**. | The roadmap (Section 22) treats it as 24.5 person-hours, which is feasible only with 3 parallel builders. A solo or 2-person team must use the cut ladder. |
+| C3 | Part 1 FR-10 vs Part 2 §8 | Part 1 puts seven reports with CSV in the MVP. Part 2 puts 3 core reports in the MVP and CSV in B5. | Part 2 wins. The MVP has 3 reports. The other 4 and CSV export are enhancements. |
+| C4 | Part 2 §9.1 | "Jest/Vitest" is ambiguous. | **Vitest** for frontend and backend. |
+| C5 | Part 2 §7.3 formulas | `0.012 × 100 × 1.10` evaluates to `1.3200000000000003` in IEEE floats. | Quantities are rounded to 3 decimals (`roundQty`). Money is **integer paise** (`*Paise`). The formulas are unchanged. |
+| C6 | Part 2 §11.1 | `rawMaterials` belongs to `masterdata`, but its `onHand`/`reserved` counters belong to `inventory`. Two modules would write one document. | The `rawMaterials` model and CRUD live in **`inventory`**. `masterdata` keeps customers, products, BOM and suppliers. |
+| C7 | Part 2 §7.4 | "ADJUSTMENT requires manager approval" implies a workflow. | MVP: ADJUSTMENT is restricted to MANAGER/ADMIN and the reason is mandatory. There is no separate approval step. |
+
+---
+
+## SECTION 12 — Complete MongoDB Database Design
+
+### 12.1 Conventions
+
+| Rule | Detail |
+|---|---|
+| IDs | `ObjectId`. Human numbers (`ORD-2026-0001`) come from the `counters` collection. Gaps are acceptable. |
+| Timestamps | Mongoose `timestamps: true`. Calendar days are stored as `dateKey` strings (`"2026-12-14"`, IST) so unique-per-day rules are exact. |
+| Money | Integer paise, named `*Paise`. The UI formats it as ₹. |
+| Quantities | `Number`, kept at ≤ 3 decimals by `roundQty`. Stock counters are updated through a pipeline update with `$round` (see 12.4). |
+| `clusterId` | Present on business collections (single seeded cluster). Not used in queries or indexes. This is the only multi-cluster concession. |
+| Deletes | No hard deletes of business records. Use `status`. `stockMovements` and `auditLogs` are append-only (the model blocks update/delete, and no routes exist). |
+| Mongoose | `strict: true`, `sanitizeFilter: true`, `autoIndex` off in production (indexes are built by `npm run db:indexes`). `toJSON` strips `__v` and `passwordHash`. |
+| Status vocabulary | All enums are defined in `config/constants.js` and imported by the models, validators and tests. |
+
+```mermaid
+erDiagram
+  customers ||--o{ orders : places
+  products ||--o| billsOfMaterials : "active BOM"
+  billsOfMaterials }o--o{ rawMaterials : lines
+  orders ||--o{ productionBatches : "released as"
+  suppliers ||--o{ purchaseOrders : supplies
+  purchaseOrders }o--o{ rawMaterials : lines
+  rawMaterials ||--o{ stockMovements : ledger
+  productionBatches ||--o{ workAssignments : has
+  artisans ||--o{ workAssignments : receives
+  artisans ||--o{ attendanceRecords : has
+  workAssignments ||--o{ productionEntries : yields
+  productionBatches ||--o{ qualityInspections : inspected
+  productionEntries ||--o{ wageEntries : "paid via"
+  wageEntries }o--|| paymentRecords : "settled by"
+  users }o--o| artisans : "ARTISAN login"
+```
+
+Symbolic ids in the JSON samples (`cust_001`) stand for ObjectIds.
+
+### 12.2 Collections
+
+**1. `clusters`** — Purpose: the single cluster record and its settings.
+Fields: `name*`, `village`, `district`, `state`, `defaultLanguage` (`en|ta`), `wagePeriod` (`WEEKLY`), `currency` (`INR`).
+Indexes: `{name:1}` unique. Validation: only one document is allowed in the MVP (the seed enforces it).
+```json
+{"_id":"clu_001","name":"Vellalur Handloom Cluster","village":"Vellalur","district":"Coimbatore","state":"Tamil Nadu","defaultLanguage":"ta","wagePeriod":"WEEKLY","currency":"INR"}
+```
+
+**2. `users`** — Purpose: login accounts, one per person. Artisans link through `artisanId`.
+Fields: `name*`, `email`, `phone`, `passwordHash*` (`select:false`), `role*` (`ADMIN|MANAGER|STOREKEEPER|SUPERVISOR|INSPECTOR|ACCOUNTANT|ARTISAN`), `artisanId`→artisans, `status` (`ACTIVE|INACTIVE`), `language`, `mustChangePassword`, `lastLoginAt`.
+Indexes: `{email:1}` unique, partial on `email` being a string; `{phone:1}` unique, partial; `{role:1,status:1}`.
+Validation: email or phone is required. Phone matches `^[6-9]\d{9}$`. `ARTISAN` requires `artisanId`. Password minimum length is 8 (checked before hashing).
+```json
+{"_id":"usr_mgr","name":"Cluster Manager","email":"manager@erp.demo","role":"MANAGER","status":"ACTIVE","language":"en"}
+```
+
+**3. `customers`** — Purpose: buyers.
+Fields: `customerNo*`, `name*`, `type` (`RETAIL|WHOLESALE|INSTITUTION`), `phone*`, `email`, `address{line1,village,district,state,pincode}`, `notes`, `status`.
+Indexes: `{customerNo:1}` unique; `{phone:1}`; `{name:1}`. Validation: pincode is 6 digits; phone regex as above.
+```json
+{"customerNo":"CUST-001","name":"Kovai Home Linens","type":"WHOLESALE","phone":"9000010001","address":{"district":"Coimbatore","state":"Tamil Nadu"},"status":"ACTIVE"}
+```
+
+**4. `products`** — Purpose: the catalogue, including the production routing used for task and wage logic.
+Fields: `sku*`, `name*`, `nameTa`, `category`, `unit` (`pc`), `sellingPricePaise*`, `routing*[{taskCode, sequence}]` (embedded), `status`.
+Indexes: `{sku:1}` unique; `{status:1,category:1}`. Validation: routing has ≥ 1 task with unique sequences. Price is an integer ≥ 0.
+```json
+{"sku":"TWL-001","name":"Handloom Cotton Towel","nameTa":"கைத்தறி பருத்தித் துண்டு","sellingPricePaise":26000,"routing":[{"taskCode":"WEAVING","sequence":1},{"taskCode":"DYEING","sequence":2},{"taskCode":"FINISHING","sequence":3}]}
+```
+
+**5. `rawMaterials`** (module `inventory`, C6) — Purpose: the material catalogue plus **stock counters**.
+Fields: `code*`, `name*`, `nameTa`, `category` (`YARN|DYE|THREAD|PACKAGING|OTHER`), `unit` (`kg|g|m|pc|l`), `onHand*`, `reserved*`, `reorderLevel`, `packSize*`, `unitCostPaise`, `preferredSupplierId`, `status`, `stockVersion`.
+Indexes: `{code:1}` unique; `{category:1}`; `{status:1}`.
+Validation: `onHand ≥ 0`, `reserved ≥ 0`, `packSize > 0`. Optionally add a `$jsonSchema` collection validator (`collMod`) for the same minimums. Counters are changed **only** by `inventory.service` through conditional updates (12.4).
+```json
+{"code":"RM-YARN40","name":"Cotton yarn 40s","unit":"kg","onHand":20,"reserved":5,"reorderLevel":10,"packSize":5,"unitCostPaise":32000,"stockVersion":2}
+```
+
+**6. `billsOfMaterials`** — Purpose: versioned material recipe per product. Lines are embedded.
+Fields: `productId*`, `version*`, `status` (`ACTIVE|ARCHIVED`), `lines*[{materialId, qtyPerUnit, unit, wastagePercent}]`.
+Indexes: `{productId:1}` unique, partial where `status:"ACTIVE"`; `{productId:1,version:1}` unique.
+Validation: ≥ 1 line. No duplicate `materialId`. `qtyPerUnit > 0`. `0 ≤ wastagePercent ≤ 50`. Line `unit` must equal the material's unit. `PUT` creates version+1 and archives the old one.
+```json
+{"productId":"prd_twl1","version":1,"status":"ACTIVE","lines":[{"materialId":"rm_yarn","qtyPerUnit":0.3,"unit":"kg","wastagePercent":5},{"materialId":"rm_dye","qtyPerUnit":0.012,"unit":"kg","wastagePercent":10},{"materialId":"rm_bord","qtyPerUnit":0.02,"unit":"kg","wastagePercent":5},{"materialId":"rm_bag","qtyPerUnit":1,"unit":"pc","wastagePercent":0}]}
+```
+
+**7. `suppliers`** — Purpose: material vendors.
+Fields: `supplierNo*`, `name*`, `contactPerson`, `phone`, `address`, `materialIds[]`, `leadTimeDays` (stored only, enhancement use), `status`.
+Indexes: `{supplierNo:1}` unique; `{name:1}`.
+```json
+{"supplierNo":"SUP-001","name":"Kongu Textile Supplies","phone":"9000020001","materialIds":["rm_yarn","rm_dye","rm_bord","rm_bag"],"leadTimeDays":2}
+```
+
+**8. `orders`** — Purpose: customer orders with embedded lines, the status history and the **materialPlan snapshot** (C1).
+Fields: `orderNo*`, `customerId*`, `status*`, `orderDate`, `deadline*`, `lines*[{lineNo, productId, sku, productName, qty, unitPricePaise, bomVersion, acceptedQty}]`, `materialPlan[{materialId, code, requiredQty, availableAtCheck, shortage, reservedQty, issuedQty, status, recommendedQty}]`, `planCheckedAt`, `totalPaise`, `statusHistory[{from,to,at,by,reason}]`, `cancelReason`, `deliveredAt`, `notes`.
+Indexes: `{orderNo:1}` unique; `{status:1,deadline:1}`; `{customerId:1,orderDate:-1}`; `{orderDate:-1}`.
+Validation: 1–20 lines, `qty` an integer ≥ 1. `deadline ≥ orderDate`. Status changes go only through `orders.service.transition()` (whitelist from Part 1 §7). Lines are frozen after `CONFIRMED`. `materialPlan` is written only by the service.
+```json
+{"orderNo":"ORD-2026-0001","customerId":"cust_001","status":"AWAITING_MATERIALS","deadline":"2026-12-24","lines":[{"lineNo":1,"productId":"prd_twl1","sku":"TWL-001","qty":100,"unitPricePaise":26000,"bomVersion":1,"acceptedQty":0}],"materialPlan":[{"code":"RM-YARN40","requiredQty":31.5,"availableAtCheck":15,"shortage":16.5,"reservedQty":15,"issuedQty":0,"status":"SHORTAGE","recommendedQty":30}],"totalPaise":2600000}
+```
+
+**9. `purchaseOrders`** — Purpose: procurement. Lines are embedded.
+Fields: `poNo*`, `supplierId*`, `orderId?` (source order, enables auto-reserve), `status` (`APPROVED|RECEIVED|CANCELLED`), `lines*[{materialId, qtyOrdered, unitCostPaise, qtyReceived}]`, `totalPaise`, `expectedDate`, `receivedAt`, `receivedBy`, `supplierInvoiceNo`, `note`.
+Indexes: `{poNo:1}` unique; `{status:1,createdAt:-1}`; `{supplierId:1}`; `{orderId:1}` sparse.
+Validation: unique materials per PO. `qtyOrdered > 0`. MVP receives in full only (partial receipts are an enhancement). `RECEIVED` and `CANCELLED` are terminal.
+```json
+{"poNo":"PO-0001","supplierId":"sup_001","orderId":"ord_001","status":"APPROVED","lines":[{"materialId":"rm_yarn","qtyOrdered":30,"unitCostPaise":32000,"qtyReceived":0}],"totalPaise":1070000}
+```
+
+**10. `stockMovements`** — Purpose: the append-only inventory ledger and the **source of truth**.
+Fields: `materialId*`, `type*` (7 types), `onHandDelta*`, `reservedDelta*`, `onHandAfter`, `reservedAfter`, `refType` (`ORDER|PO|BATCH|MANUAL|SEED`), `refId`, `orderId`, `batchId`, `reason`, `idempotencyKey*`, `actorId*`.
+Sign rules (pre-validate hook): `RECEIPT` onHand>0, reserved=0 · `RESERVE` onHand=0, reserved>0 · `RESERVATION_RELEASE` reserved<0 · `ISSUE` onHand<0, reserved≤0, \|reserved\|≤\|onHand\| · `RETURN` onHand>0 · `ADJUSTMENT` onHand≠0, reserved=0, reason required · `SCRAP` onHand<0, reserved=0, reason required.
+Indexes: `{idempotencyKey:1}` unique; `{materialId:1,createdAt:-1}`; `{refType:1,refId:1}`; `{batchId:1}` sparse.
+```json
+{"materialId":"rm_yarn","type":"RECEIPT","onHandDelta":30,"reservedDelta":0,"onHandAfter":50,"reservedAfter":20,"refType":"PO","refId":"po_001","idempotencyKey":"PO:po_001:RECEIPT:rm_yarn","actorId":"usr_sto"}
+```
+
+**11. `productionBatches`** — Purpose: a production run for an order line.
+Fields: `batchNo*`, `orderId*`, `lineNo*`, `productId*`, `plannedQty*`, `status` (`PLANNED|MATERIAL_ISSUED|IN_PROGRESS|PENDING_QC|REWORK|QC_PASSED|CLOSED|CANCELLED`), `supervisorId`, `plannedStart`, `startedAt`, `closedAt`, `materialsIssued[{materialId, qty, movementIds}]`, `progress{verifiedByTask{}, inspectedQty, acceptedQty, rejectedQty, reworkOutstandingQty, scrapQty}` (denormalised counters, recomputable), `statusHistory`.
+Indexes: `{batchNo:1}` unique; `{orderId:1}`; `{status:1,plannedStart:1}`.
+Validation: `plannedQty ≤ lineQty − Σ plannedQty of other non-cancelled batches`. Materials are issued once (idempotent keys). `CANCELLED` only before `MATERIAL_ISSUED`.
+```json
+{"batchNo":"BATCH-0001","orderId":"ord_001","lineNo":1,"plannedQty":100,"status":"REWORK","progress":{"verifiedByTask":{"WEAVING":100,"DYEING":100,"FINISHING":100},"inspectedQty":100,"acceptedQty":98,"rejectedQty":2,"reworkOutstandingQty":2,"scrapQty":0}}
+```
+
+**12. `workAssignments`** — Purpose: a task and quantity given to an artisan for a batch.
+Fields: `batchId*`, `artisanId*`, `taskCode*`, `assignedQty*`, `status` (`ASSIGNED|IN_PROGRESS|DONE|CANCELLED`), `assignedBy`, `assignedOnKey`.
+Indexes: `{batchId:1,artisanId:1,taskCode:1}` unique; `{artisanId:1,status:1}`.
+Validation: the artisan's `skills` must include `taskCode`. `Σ assignedQty` per (batch, task) ≤ `plannedQty`.
+```json
+{"batchId":"bat_001","artisanId":"art_001","taskCode":"WEAVING","assignedQty":40,"status":"DONE"}
+```
+
+**13. `artisans`** — Purpose: the worker roster. Privacy by design: **no ID numbers, bank numbers or photos**.
+Fields: `artisanNo*`, `name*`, `nameTa`, `phone*`, `village`, `skills[]`, `joinedOn`, `paymentPreference` (`CASH|UPI|BANK`), `status`.
+Indexes: `{artisanNo:1}` unique; `{status:1,skills:1}`; `{phone:1}` (not unique, because families share phones).
+```json
+{"artisanNo":"ART-001","name":"Meena","nameTa":"மீனா","phone":"9000030001","skills":["WEAVING"],"paymentPreference":"CASH","status":"ACTIVE"}
+```
+
+**14. `attendanceRecords`** — Purpose: one record per artisan per day.
+Fields: `artisanId*`, `dateKey*`, `status` (`PRESENT|ABSENT|HALF_DAY`), `batchId?`, `markedBy*`, `clientRequestId?`, `note`.
+Indexes: `{artisanId:1,dateKey:1}` **unique**; `{dateKey:1}`; `{clientRequestId:1}` unique sparse.
+Validation: re-marking updates the same document (upsert) and writes an audit log.
+```json
+{"artisanId":"art_001","dateKey":"2026-12-16","status":"PRESENT","markedBy":"usr_sup"}
+```
+
+**15. `productionEntries`** — Purpose: output reported by an artisan, verified by a supervisor.
+Fields: `entryNo*` (`E-W3`, `E-D1`, `E-F1`; counter per task letter), `batchId*`, `assignmentId*`, `artisanId*`, `taskCode*`, `workDateKey*`, `qty*`, `status` (`SUBMITTED|VERIFIED|REJECTED`), `verifiedQty`, `verifiedBy`, `verifiedAt`, `rejectReason`, `heldQty` (attributable units awaiting rework), `scrappedQty` (attributable scrap), `wageGeneratedQty`, `submittedBy`, `clientRequestId?`.
+Indexes: `{entryNo:1}` unique; `{batchId:1,status:1}`; `{artisanId:1,workDateKey:1}`; `{clientRequestId:1}` unique sparse.
+Validation: `qty` is an integer ≥ 1. `verifiedQty ≤ qty`. `heldQty + scrappedQty ≤ verifiedQty`. `wageGeneratedQty ≤ verifiedQty − heldQty − scrappedQty`. The cumulative non-rejected `qty` per assignment ≤ `assignedQty`. Creation requires `PRESENT` or `HALF_DAY` attendance on `workDateKey`.
+```json
+{"entryNo":"E-W3","batchId":"bat_001","artisanId":"art_001","taskCode":"WEAVING","workDateKey":"2026-12-16","qty":40,"status":"VERIFIED","verifiedQty":40,"heldQty":2,"scrappedQty":0,"wageGeneratedQty":0}
+```
+
+**16. `qualityInspections`** — Purpose: batch-level inspection results.
+Fields: `inspectionNo*`, `batchId*`, `type` (`INITIAL|REINSPECTION`), `inspectedQty*`, `acceptedQty*`, `rejectedQty*`, `reworkQty*`, `scrapQty*`, `defects[{category, qty, disposition (REWORK|SCRAP), productionEntryId?, note}]`, `reinspectionItems[{productionEntryId?, acceptedQty, scrapQty}]`, `inspectorId*`, `inspectedAt`, `idempotencyKey*`.
+Indexes: `{inspectionNo:1}` unique; `{batchId:1,createdAt:1}`; `{idempotencyKey:1}` unique.
+Invariants (validated and tested): `accepted + rejected = inspected`, `rejected = rework + scrap`, `Σ defects.qty = rejected` for INITIAL, and a REINSPECTION `inspectedQty ≤ batch.reworkOutstandingQty`.
+```json
+{"inspectionNo":"QI-0001","batchId":"bat_001","type":"INITIAL","inspectedQty":100,"acceptedQty":98,"rejectedQty":2,"reworkQty":2,"scrapQty":0,"defects":[{"category":"COLOUR_BLEED","qty":2,"disposition":"REWORK","productionEntryId":"ent_W3"}]}
+```
+
+**17. `wageRates`** — Purpose: piece rate per product task. **Immutable**: a new rate is a new document.
+Fields: `productId*`, `taskCode*`, `ratePaise*`, `effectiveFromKey*`, `status`, `createdBy`.
+Indexes: `{productId:1,taskCode:1,effectiveFromKey:1}` unique. The rate for an entry is the latest `effectiveFromKey ≤ entry.workDateKey`, so the result is deterministic regardless of when the wage run happens.
+```json
+{"productId":"prd_twl1","taskCode":"WEAVING","ratePaise":5500,"effectiveFromKey":"2026-01-01"}
+```
+
+**18. `wageEntries`** — Purpose: one payable slice of a verified production entry.
+Fields: `wageNo*`, `artisanId*`, `productionEntryId*`, `batchId*`, `taskCode*`, `qty*` (> 0), `ratePaise*`, `amountPaise*` (= `qty × ratePaise`), `calc{verifiedQty, heldQty, scrappedQty, previouslyGeneratedQty}`, `runKey`, `periodFromKey`, `periodToKey`, `status` (`PENDING|PAID`), `paymentId`, `paidAt`, `idempotencyKey*`.
+`idempotencyKey = "WE:<entryId>:<cumulativeGeneratedQtyAfter>"`. Re-running the wage run produces the same key, so no duplicate is possible.
+Indexes: `{idempotencyKey:1}` unique; `{artisanId:1,status:1}`; `{status:1,createdAt:-1}`; `{paymentId:1}` sparse; `{productionEntryId:1}`.
+Eligibility: the entry is `VERIFIED` **and** its batch status ∈ `{REWORK, QC_PASSED, CLOSED}` (an initial inspection has covered the batch). Payable slice = `verifiedQty − heldQty − scrappedQty − wageGeneratedQty`.
+```json
+{"wageNo":"WG-0003","artisanId":"art_001","productionEntryId":"ent_W3","qty":40,"ratePaise":5500,"amountPaise":220000,"status":"PENDING","idempotencyKey":"WE:ent_W3:40"}
+```
+
+**19. `paymentRecords`** — Purpose: auditable payment records, one per artisan payment.
+Fields: `paymentNo*`, `artisanId*`, `wageEntryIds*[]`, `totalPaise*`, `method` (`CASH|UPI|BANK_TRANSFER`), `referenceNo`, `paidAt*`, `paidBy*`, `status` (`INITIATED|RECORDED`), `idempotencyKey*`, `note`.
+Indexes: `{paymentNo:1}` unique; `{idempotencyKey:1}` unique; **`{wageEntryIds:1}` unique (multikey)**, so one wage entry can appear in at most one payment document; `{artisanId:1,paidAt:-1}`.
+Validation: all entries belong to the artisan and are `PENDING`. `totalPaise` equals the re-read sum. No voids in the MVP.
+```json
+{"paymentNo":"PAY-0001","artisanId":"art_001","wageEntryIds":["wg_3"],"totalPaise":220000,"method":"CASH","status":"RECORDED","idempotencyKey":"7c1e…"}
+```
+
+**20. `notifications`** (enhancement B6) — Purpose: in-app alerts.
+Fields: `userId?`, `roleTarget?`, `type` (`LOW_STOCK|ORDER_DELAYED|WAGES_PENDING|SYSTEM`), `title`, `message`, `entityType`, `entityId`, `dedupeKey`, `readAt`.
+Indexes: `{dedupeKey:1}` unique sparse; `{userId:1,readAt:1,createdAt:-1}`; TTL `{createdAt:1}` at 30 days.
+
+**21. `auditLogs`** — Purpose: who did what.
+Fields: `actorId`, `actorRole`, `action*` (e.g. `ORDER_CONFIRMED`, `PAYMENT_RECORDED`), `entityType*`, `entityId*`, `summary`, `before`, `after` (changed fields only, never secrets), `requestId`, `at`.
+Indexes: `{entityType:1,entityId:1,at:-1}`; `{actorId:1,at:-1}`; `{at:-1}`.
+```json
+{"actorRole":"ACCOUNTANT","action":"PAYMENT_RECORDED","entityType":"paymentRecords","entityId":"pay_1","summary":"PAY-0001 ₹2,200 to ART-001","requestId":"req_ab12"}
+```
+
+**22. `counters`** (utility, not in the original list) — `{_id:"order:2026", seq:1}`. Incremented by `findOneAndUpdate($inc, upsert)`.
+
+Estimated demo footprint is well under 20 MB, far inside the 512 MB cap.
+
+### 12.3 Embedded vs referenced
+
+| Data | Choice | Reason |
+|---|---|---|
+| Order lines, `materialPlan`, `statusHistory` | Embedded in `orders` | Bounded (≤ 20 lines), always read with the order, and consistent on a single-document update. |
+| BOM lines, PO lines, `product.routing`, `inspection.defects`, `batch.materialsIssued` | Embedded | Same reasoning. They have no life outside their parent. |
+| Artisans, entries, movements, wage entries, payments, attendance | Referenced | Unbounded growth, independent lifecycle, queried on their own. |
+| Product name, SKU, price, BOM version on order lines | **Snapshot copies** | Historical correctness if the catalogue changes. |
+| Wage `ratePaise` on wage entries | **Snapshot copy** | A rate change must never rewrite history. |
+
+### 12.4 Inventory consistency
+
+**Three layers:** (1) counters on `rawMaterials` change only through guarded atomic updates, (2) every change writes a ledger row, (3) `reconcile` recomputes counters from the ledger and reports drift.
+
+Every stock change goes through one function:
+```js
+async function applyMovement({ materialId, type, qty, refType, refId, orderId, batchId, reason, idempotencyKey, actorId }, session) {
+  const dup = await StockMovement.findOne({ idempotencyKey }).session(session);
+  if (dup) return { movement: dup, replayed: true };
+  const { onHandDelta, reservedDelta, guard } = STOCK_RULES[type](qty);        // sign + guard per type
+  const m = await RawMaterial.findOneAndUpdate(
+    { _id: materialId, ...guard },                                              // conditional update
+    [{ $set: {                                                                  // pipeline update keeps 3-dp precision
+        onHand:   { $round: [{ $add: ['$onHand',   onHandDelta]   }, 3] },
+        reserved: { $round: [{ $add: ['$reserved', reservedDelta] }, 3] },
+        stockVersion: { $add: ['$stockVersion', 1] } } }],
+    { new: true, session });
+  if (!m) throw new AppError('INSUFFICIENT_STOCK', 409, 'Not enough stock');
+  const [movement] = await StockMovement.create([{ materialId, type, onHandDelta, reservedDelta,
+    onHandAfter: m.onHand, reservedAfter: m.reserved, refType, refId, orderId, batchId, reason, idempotencyKey, actorId }], { session });
+  return { movement, material: m };
+}
+```
+*Assumption (unverified):* the Mongoose version you install accepts pipeline updates (some versions need `updatePipeline: true`). If it does not, use the native driver call `RawMaterial.collection.findOneAndUpdate`. The fallback is integer milli-units, which removes floats but adds conversions everywhere.
+
+| Type | Guard in the filter |
+|---|---|
+| `RESERVE` | `$expr: (onHand − reserved) ≥ qty` |
+| `RESERVATION_RELEASE` | `reserved ≥ qty` |
+| `ISSUE` (consuming `r` of reserved, rest unreserved) | `onHand ≥ qty`, `reserved ≥ r`, `(onHand − reserved) ≥ qty − r` |
+| `SCRAP`, negative `ADJUSTMENT` | `(onHand − reserved) ≥ \|delta\|` |
+| `RECEIPT`, `RETURN`, positive `ADJUSTMENT` | none |
+
+These guards enforce `onHand ≥ 0`, `reserved ≥ 0` and `reserved ≤ onHand` **inside the database operation**, so concurrent requests cannot oversell.
+
+**Reconcile:** `drift = {onHand − Σ onHandDelta, reserved − Σ reservedDelta}` per material. The seed writes an `ADJUSTMENT` (`reason: OPENING_BALANCE`) and a `RESERVE` (`reason: OPENING_COMMITMENT`) per material, so the ledger sums to the opening counters.
+
+### 12.5 Transactions
+
+At startup, `db.js` runs a trivial transaction probe and sets `transactionsSupported = true|false`. The result is exposed on `/api/health`. `USE_TRANSACTIONS=auto|on|off` overrides it. *Unverified:* whether your Atlas free cluster permits multi-document transactions. The probe settles it on the day.
+
+| Flow | With transactions | Without (fallback) |
+|---|---|---|
+| Confirm order (N reserves + order update) | One transaction | Per-material idempotent steps, with the order updated last. A retry of the same `Idempotency-Key` resumes safely, because completed reserves replay. |
+| Receive PO (receipts + PO status + auto-reserve) | One transaction | Conditional update `PO APPROVED→RECEIVED` first (single winner). Then receipts keyed `PO:<id>:RECEIPT:<mat>`. Then the order auto-reserve (idempotent). A crash is repaired by retrying the same request. |
+| Issue materials | One transaction | Same pattern with keys `BATCH:<id>:ISSUE:<mat>`. The batch becomes `MATERIAL_ISSUED` last. |
+| Verify entry | Single-document update | Same. |
+| Record inspection | One transaction | Insert inspection (unique key), then counters and entry holds as idempotent `$set`/`$inc` guarded by the inspection id, then statuses. |
+| Wage run | Not needed | Insert-if-absent per deterministic key. |
+| Record payment | One transaction | Forward-recovery (12.7). |
+
+### 12.6 Idempotency
+
+| Operation | Key | Enforced by |
+|---|---|---|
+| Any stock movement | `<REF>:<id>:<TYPE>:<materialId>` | Unique `stockMovements.idempotencyKey` |
+| Confirm order, receive PO, issue, inspection | `Idempotency-Key` header, or the derived key above | Unique key plus a state guard (`status` must be the expected one) |
+| Offline attendance / entry sync | `clientRequestId` | Unique sparse indexes |
+| Wage generation | `WE:<entryId>:<cumQty>` | Unique `wageEntries.idempotencyKey` |
+| Payment | `Idempotency-Key` header (UUID created by the UI when the form opens) | Unique `paymentRecords.idempotencyKey` |
+
+A replayed request returns the **existing resource** with `meta.replayed: true` and status 200. The same key with a different payload returns 409 `IDEMPOTENCY_KEY_REUSED`.
+
+### 12.7 Duplicate payment prevention
+
+1. The UI disables the button after the first click and reuses one key per open form.
+2. A unique `idempotencyKey` makes a retry return the same payment.
+3. A **unique multikey index on `wageEntryIds`** means no wage entry can belong to two payment documents, even with a different key.
+4. A conditional update `status:"PENDING" → "PAID"` (filter `status:"PENDING", paymentId:null`) must change exactly `wageEntryIds.length` rows.
+5. Auditing: `PAYMENT_RECORDED` is logged with the entry ids.
+
+**Without transactions:** insert the payment as `INITIATED` (the unique indexes guard it), then `updateMany` the entries to `PAID` and check `modifiedCount`, then set the payment to `RECORDED`. If the process dies in the middle, the entries stay locked to an `INITIATED` payment (nobody can pay them twice). `POST /api/payments/:id/reconcile` completes the same idempotent update. The design is forward-recovery, not rollback, so no payment row is ever deleted.
+
+### 12.8 Free-tier handling
+
+| Limit (Part 2 §9.2) | Handling |
+|---|---|
+| 100 ops/sec | The dashboard is one aggregation plus a 30 s in-memory cache. `insertMany` in the seed. Batched `$in` reads. The pool is 10. |
+| 512 MB | Audit snapshots hold changed fields only. Notifications use a 30-day TTL. No uploads. |
+| No server-side JS, 32 MB sort | No `$where`. Every sorted field is indexed. |
+| Transactions (unverified) | The probe plus the fallback column above. |
+| Idle cluster deactivation | Check Atlas the day before the demo. |
+| Throttled operations queue | A 8 s `serverSelectionTimeoutMS` and TanStack Query retry. The seed runs from the laptop, not during judging. |
+
+---
+
+## SECTION 13 — Complete REST API Specification
+
+### 13.1 Conventions
+
+- **Base** `/api`. JWT in `Authorization: Bearer`. The envelope is as in Part 2 §11.1. Lists take `?page&limit&q&status&sort`.
+- **Roles:** ADM, MGR, STO, SUP, INS, ACC, ART. *Rule:* ADM may do whatever MGR may, **except** wage runs and payments (read-only for ADM, segregation of duties per Part 1's matrix).
+- **Idempotency-Key** (UUID header) is required on: confirm, PO receive, issue-materials, inspections, payments.
+- **Error codes:** `VALIDATION_ERROR` 422 · `UNAUTHENTICATED` 401 · `FORBIDDEN` 403 · `NOT_FOUND` 404 · `INVALID_STATE` 409 · `INSUFFICIENT_STOCK` 409 · `NO_ATTENDANCE` 409 · `ALREADY_PAID` 409 · `IDEMPOTENCY_KEY_REUSED` 409 · `RATE_LIMITED` 429.
+- `/api/me/*` endpoints derive the artisan from the token and never accept an `artisanId`.
+
+### 13.2 Endpoints by module
+
+**Auth and users**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| POST | `/auth/login` | Sign in | Public | `{identifier,password}` | Phone or email. A generic error on failure. Limit 10 per 15 min. Inactive users are rejected. |
+| GET | `/auth/me` | Current user | Any | — | Re-reads the user each time. |
+| PATCH | `/auth/me` | Set language | Any | `{language}` | `en`\|`ta`. |
+| POST | `/auth/change-password` | Change password | Any | `{currentPassword,newPassword}` | Min 8 characters. |
+| GET/POST | `/users` | List / create | ADM (MGR read) | `{name,phone\|email,role,artisanId?,tempPassword}` | `ARTISAN` requires `artisanId`. The hash is never returned. |
+| PATCH | `/users/:id` | Role / status | ADM | `{role?,status?}` | Cannot deactivate the last ADM. |
+| POST | `/users/:id/reset-password` | Reset | ADM | — | The temporary password is shown once. |
+
+**Customers, products, BOM, suppliers, materials**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| GET/POST | `/customers` | List / create | MGR, ADM (SUP, ACC read) | `{name,phone,type,address}` | Unique phone warning. |
+| GET/PATCH | `/customers/:id` | Detail + order history / edit | MGR, ADM | — | — |
+| GET/POST | `/products` | Catalogue | MGR, ADM (others read) | `{sku,name,sellingPricePaise,routing[]}` | Unique SKU. |
+| GET | `/products/:id/bom` | Active BOM | Staff | — | — |
+| PUT | `/products/:id/bom` | Replace BOM | MGR, ADM | `{lines[]}` | Creates version+1 and archives the old one. Validations as in 12.2. |
+| GET | `/products/:id/bom/calculate?qty=100` | Read-only BOM explosion and cost estimate | Staff | `qty` | Uses `required = qtyPerUnit × qty × (1+w%)`, no stock. |
+| GET/POST | `/materials` | Materials with `available` | STO, MGR, ADM (others read) | `{code,name,unit,reorderLevel,packSize,unitCostPaise}` | Creating sets onHand to 0. Counters are not editable here. `?lowStock=true`. |
+| GET/PATCH | `/materials/:id` | Detail / edit catalogue fields | STO, MGR | — | The counters are rejected in the PATCH body. |
+| GET/POST/PATCH | `/suppliers` | Suppliers | MGR, STO (ACC read) | `{name,phone,materialIds}` | — |
+
+**Orders**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| POST | `/orders` | Create DRAFT | MGR, ADM | `{customerId,deadline,lines[{productId,qty,unitPricePaise?}]}` | Requires an ACTIVE BOM. Snapshots the SKU, name, price and `bomVersion`. |
+| GET | `/orders`, `/orders/:id` | List / detail with plan, batches and progress | Staff | filters | — |
+| PATCH | `/orders/:id` | Edit | MGR | lines, deadline | `DRAFT` only. |
+| POST | `/orders/:id/check-materials` | **Read-only** plan + recommendation | MGR, STO, ADM | — | No stock changes. Shown in 13.3. |
+| POST | `/orders/:id/confirm` | Confirm and reserve | MGR | `Idempotency-Key` | `DRAFT→CONFIRMED`. Computes and stores `materialPlan` (C1). Reserves `min(required, available)` per material. `AWAITING_MATERIALS` if any shortage, else `READY_FOR_PRODUCTION`. |
+| POST | `/orders/:id/cancel` | Cancel | MGR | `{reason}` | Blocked from `IN_PRODUCTION`. Writes `RESERVATION_RELEASE` for reserved quantities. |
+| POST | `/orders/:id/deliver` | Mark delivered | MGR | `{note?}` | Only `READY_FOR_DELIVERY→COMPLETED`. |
+
+**Inventory and procurement**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| GET | `/inventory/movements` | Ledger | STO, MGR, ADM, ACC, SUP | `materialId,type,from,to` | Read-only. |
+| POST | `/inventory/movements` | Manual `ADJUSTMENT`, `SCRAP`, `RETURN` | STO (SCRAP, RETURN); MGR, ADM (all) | `{materialId,type,qty,reason}` | The reason is mandatory. Cannot break the invariants. |
+| GET | `/inventory/reconcile?materialId=` | Drift check | MGR, ADM | — | Returns the counters vs the ledger sums. |
+| POST | `/purchase-orders` | Create PO (status `APPROVED`) | MGR, ADM | `{supplierId,orderId?,expectedDate,lines[{materialId,qty,unitCostPaise}]}` | Lines can be prefilled from `order.materialPlan.recommendedQty`. |
+| GET | `/purchase-orders`, `/:id` | List / detail | MGR, STO, ACC, ADM | — | — |
+| POST | `/purchase-orders/:id/receive` | Goods receipt | STO, MGR | `{supplierInvoiceNo?,note?}` + `Idempotency-Key` | Full receipt only. The conditional update `APPROVED→RECEIVED` has one winner. Writes `RECEIPT`s. If `orderId` is set and the order is `AWAITING_MATERIALS`, it reserves the shortage and may move the order to `READY_FOR_PRODUCTION`. |
+| POST | `/purchase-orders/:id/cancel` | Cancel | MGR | `{reason}` | `APPROVED` only. |
+
+**Production, artisans, attendance, entries**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| POST | `/batches` | Create batch | MGR, SUP, ADM | `{orderId,lineNo,plannedQty,plannedStart,supervisorId}` | Order must be `READY_FOR_PRODUCTION` or `IN_PRODUCTION`. `plannedQty ≤` the remaining line qty. |
+| GET | `/batches`, `/batches/:id` | List / detail with assignments, entries, inspections | Staff (ART: own) | — | — |
+| POST | `/batches/:id/issue-materials` | Issue BOM materials | STO, MGR | `Idempotency-Key` | `ISSUE` per material for `plannedQty`, consuming the order's reservation. Batch `MATERIAL_ISSUED`, order `IN_PRODUCTION`. |
+| POST/GET | `/batches/:id/assignments` | Assign / list tasks | SUP, MGR | `{artisanId,taskCode,assignedQty}` | Skill match. Caps from 12.2. The first assignment sets the batch to `IN_PROGRESS`. |
+| POST | `/batches/:id/close` | Close | MGR, SUP | — | `QC_PASSED→CLOSED`. |
+| GET/POST/PATCH | `/artisans`, `/artisans/:id` | Roster | MGR, ADM (SUP read) | `{name,nameTa,phone,skills,village,createLogin?}` | `createLogin` is ADM only. |
+| POST | `/attendance/bulk` | Mark attendance | SUP | `{dateKey,batchId?,records[{artisanId,status,clientRequestId?}]}` | Upsert on (artisan, day). A future date is rejected. |
+| GET | `/attendance` | List | SUP, MGR, ACC, ADM | `dateKey,artisanId` | — |
+| POST | `/production-entries` | Submit output | ART (own), SUP (on behalf: `artisanId` required) | `{assignmentId,qty,workDate,clientRequestId?}` | `NO_ATTENDANCE` if not present that day. Cumulative ≤ `assignedQty`. Status `SUBMITTED`. |
+| GET | `/production-entries` | List / verification queue | SUP, MGR, INS, ACC, ADM | `batchId,status` | — |
+| POST | `/production-entries/:id/verify` | Verify | SUP, MGR | `{verifiedQty?}` | Defaults to `qty`. Updates the batch counters. When every routing task is fully verified: batch `PENDING_QC`, order `QUALITY_CHECK`. |
+| POST | `/production-entries/verify-bulk` | Verify many | SUP, MGR | `{ids[]}` | Same rules, partial success reported. |
+| POST | `/production-entries/:id/reject` | Reject | SUP, MGR | `{reason}` | The artisan can resubmit. |
+
+**Quality**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| GET | `/quality/queue` | Batches awaiting inspection or rework | INS, MGR, SUP | — | `PENDING_QC` and `REWORK`. |
+| POST | `/batches/:id/inspections` | Record inspection | INS | See 13.3 + `Idempotency-Key` | The 12.2 invariants. `INITIAL` only from `PENDING_QC`. `REINSPECTION` only from `REWORK`. Tagged `REWORK` defects set `entry.heldQty += qty`. Tagged `SCRAP` sets `scrappedQty += qty`. Untagged defects deduct nothing. Updates `order.lines[].acceptedQty`. |
+| GET | `/inspections` | History | INS, MGR, SUP, ACC | `batchId` | — |
+
+**Wages and payments**
+
+| Method | Endpoint | Purpose | Roles | Body / params | Rules |
+|---|---|---|---|---|---|
+| GET/POST | `/wage-rates` | Rates | ACC, ADM (ART/SUP/MGR read) | `{productId,taskCode,ratePaise,effectiveFromKey}` | Immutable. A new row replaces the old rate for later dates. |
+| GET | `/wages/preview?from&to&artisanId?` | Read-only calculation | ACC, MGR, SUP, ADM | dates | Returns the per-entry breakdown. |
+| POST | `/wages/run` | Generate wage entries | ACC | `{from,to,artisanIds?}` | Eligible entries only (12.2). Inserts are keyed. Returns `created`/`skipped`. Re-running creates nothing new. |
+| GET | `/wages` | List | ACC, MGR, SUP, ADM | `status,artisanId` | — |
+| POST | `/payments` | Record payment | ACC | `{artisanId,wageEntryIds[],method,referenceNo?,paidAt?}` + **required** `Idempotency-Key` | Entries must be the artisan's and `PENDING`, else `ALREADY_PAID`. Total is re-read on the server. |
+| GET | `/payments`, `/payments/:id` | Register | ACC, MGR, ADM | — | — |
+| POST | `/payments/:id/reconcile` | Complete an `INITIATED` payment | ACC, ADM | — | Idempotent. |
+| GET | `/me/assignments`, `/me/attendance`, `/me/entries`, `/me/wages`, `/me/payments` | Own data | ART | — | Always filtered by the token's `artisanId`. |
+
+**Dashboard, reports, notifications, audit, AI, health**
+
+| Method | Endpoint | Purpose | Roles | Notes |
+|---|---|---|---|---|
+| GET | `/dashboard/summary` | Cards | Staff (cards filtered by role) | One aggregation, 30 s cache. |
+| GET | `/dashboard/activity` | Recent activity | MGR, ADM | Latest 20 `auditLogs`. |
+| GET | `/reports/inventory-status` | MVP report | STO, MGR, ACC, ADM | `from,to` where relevant. |
+| GET | `/reports/production-summary` | MVP report (production and quality) | SUP, INS, MGR, ADM | — |
+| GET | `/reports/wage-payment-statement` | MVP report | ACC, MGR, ADM | Per artisan. |
+| GET | `/reports/order-status`, `/stock-movements`, `/quality-defects`, `/payment-register` | Enhancements | By module | CSV is generated client-side (B5). |
+| GET / PATCH | `/notifications`, `/notifications/:id/read` | Enhancement B6 | Own | — |
+| GET | `/audit-logs` | Viewer | ADM | Enhancement B8. |
+| POST | `/ai/inventory-recommendation` | Recommendation | MGR, STO, ADM | `{orderId}` → `source` is `ai-service` or `node-fallback`. |
+| GET | `/ai/forecast?productId&horizonWeeks=4` | Forecast (enhancement B4) | MGR, ADM | Returns `INSUFFICIENT_DATA` when applicable. |
+| POST | `/ai/ask` | Insights assistant | Staff except ART | `{question}`; tools are filtered by role. |
+| GET | `/ai/tools` | Approved tools and suggested questions | Staff except ART | — |
+| GET | `/health` (public) | Liveness, DB and transaction probe | — | `?deep=1` also wakes and pings the AI service (long timeout). |
+
+### 13.3 Representative requests and responses
+
+**Login**
+```json
+// POST /api/auth/login  {"identifier":"manager@erp.demo","password":"<seed password>"}
+{"success":true,"data":{"token":"<jwt>","user":{"id":"usr_mgr","name":"Cluster Manager","role":"MANAGER","artisanId":null,"language":"en"}}}
+```
+
+**Check materials** (`POST /orders/ord_001/check-materials`, 100 towels)
+```json
+{"success":true,"data":{"orderId":"ord_001","plan":[
+ {"code":"RM-YARN40","unit":"kg","requiredQty":31.5,"available":15,"shortage":16.5,"projectedAfter":-16.5,"status":"SHORTAGE","recommendedQty":30},
+ {"code":"RM-DYE-RX","unit":"kg","requiredQty":1.32,"available":2.5,"shortage":0,"projectedAfter":1.18,"status":"BELOW_REORDER","recommendedQty":1},
+ {"code":"RM-BORD","unit":"kg","requiredQty":2.1,"available":3,"shortage":0,"projectedAfter":0.9,"status":"BELOW_REORDER","recommendedQty":0.5},
+ {"code":"RM-BAG","unit":"pc","requiredQty":100,"available":60,"shortage":40,"projectedAfter":-40,"status":"SHORTAGE","recommendedQty":100}],
+ "summary":{"shortageCount":2,"canReserveAll":false},
+ "recommendation":{"source":"ai-service","method":"RULE_BASED","isMachineLearning":false}}}
+```
+
+**Confirm** (`POST /orders/ord_001/confirm`)
+```json
+{"success":true,"data":{"orderNo":"ORD-2026-0001","status":"AWAITING_MATERIALS",
+ "reserved":[{"code":"RM-YARN40","qty":15},{"code":"RM-DYE-RX","qty":1.32},{"code":"RM-BORD","qty":2.1},{"code":"RM-BAG","qty":60}],
+ "shortages":[{"code":"RM-YARN40","qty":16.5},{"code":"RM-BAG","qty":40}]}}
+```
+
+**Receive PO** (`POST /purchase-orders/po_001/receive`)
+```json
+{"success":true,"data":{"poNo":"PO-0001","status":"RECEIVED",
+ "receipts":[{"code":"RM-YARN40","qty":30,"onHandAfter":50},{"code":"RM-DYE-RX","qty":1,"onHandAfter":4},{"code":"RM-BORD","qty":0.5,"onHandAfter":4.5},{"code":"RM-BAG","qty":100,"onHandAfter":160}],
+ "autoReserved":[{"code":"RM-YARN40","qty":16.5},{"code":"RM-BAG","qty":40}],"orderStatus":"READY_FOR_PRODUCTION"},"meta":{"replayed":false}}
+```
+
+**Verify entry** (`POST /production-entries/ent_W3/verify`)
+```json
+{"success":true,"data":{"entryNo":"E-W3","status":"VERIFIED","verifiedQty":40,"batch":{"batchNo":"BATCH-0001","status":"PENDING_QC","verifiedByTask":{"WEAVING":100,"DYEING":100,"FINISHING":100}},"orderStatus":"QUALITY_CHECK"}}
+```
+
+**Inspection 1** (`POST /batches/bat_001/inspections`)
+```json
+// request
+{"type":"INITIAL","inspectedQty":100,"acceptedQty":98,"defects":[{"category":"COLOUR_BLEED","qty":2,"disposition":"REWORK","productionEntryId":"ent_W3"}]}
+// response
+{"success":true,"data":{"inspectionNo":"QI-0001","acceptedQty":98,"rejectedQty":2,"reworkQty":2,"scrapQty":0,
+ "batch":{"status":"REWORK","reworkOutstandingQty":2},"order":{"acceptedQty":98,"status":"IN_PRODUCTION"},"entryHolds":[{"entryNo":"E-W3","heldQty":2}]}}
+```
+Re-inspection request: `{"type":"REINSPECTION","inspectedQty":2,"acceptedQty":2,"reinspectionItems":[{"productionEntryId":"ent_W3","acceptedQty":2,"scrapQty":0}]}`. The result is batch `QC_PASSED` and order `READY_FOR_DELIVERY` with accepted 100.
+
+**Wage preview** (after inspection 1, before re-inspection)
+```json
+{"success":true,"data":{"lines":[
+ {"entryNo":"E-W3","artisan":"Meena","taskCode":"WEAVING","verifiedQty":40,"heldQty":2,"scrappedQty":0,"alreadyGeneratedQty":0,"payableQty":38,"ratePaise":5500,"amountPaise":209000},
+ {"entryNo":"E-W1","artisan":"Lakshmi","payableQty":30,"ratePaise":5500,"amountPaise":165000}],"totalPaise":689000}}
+```
+(The full list has 5 lines. The total is ₹6,890: 2,090 + 1,650 + 1,650 + 800 + 700.)
+
+**Payment**
+```json
+// POST /payments (Idempotency-Key: 7c1e…)  {"artisanId":"art_001","wageEntryIds":["wg_3"],"method":"CASH"}
+{"success":true,"data":{"paymentNo":"PAY-0001","totalPaise":220000,"status":"RECORDED"},"meta":{"replayed":false}}
+// same key again          → 200, same body, "meta":{"replayed":true}
+// new key, same entries   → 409 {"error":{"code":"ALREADY_PAID","message":"WG-0003 is already paid (PAY-0001)"}}
+```
+
+**Dashboard summary (after the demo)**
+```json
+{"data":{"orders":{"total":14,"pending":0,"completed":13},"batches":{"active":0},"lowStockCount":0,"productionCompletionPct":100,
+ "defects":{"rejected":2,"reworked":2,"scrapped":0},"attendanceToday":{"present":3,"total":8},"pendingWagesPaise":0,"generatedAt":"2026-12-19T10:00:00Z"}}
+```
+
+**AI ask**
+```json
+// POST /ai/ask {"question":"What is short for ORD-2026-0001?"}
+{"data":{"answer":"ORD-2026-0001 is short of 2 materials: Cotton yarn 40s is short by 16.5 kg and Packaging bag is short by 40 pc.","toolsUsed":["get_material_shortages"],"source":"node-template","isGenerative":false}}
+```
+
+---
+
+## SECTION 14 — Frontend Screens and UI/UX Specification
+
+### 14.1 Design principles for village users
+
+| Principle | Rule |
+|---|---|
+| Readability | ≥ 16 px text, high contrast, system font stack, tap targets ≥ 44 px. |
+| Status | Chip = **icon + colour + word** (never colour alone). |
+| Fewer fields | ≤ 5 fields per form. Numeric inputs use `inputMode="numeric"` and ± steppers. |
+| Safe actions | A confirm dialog that restates the effect: "Pay ₹2,200 to Meena?" |
+| Language | English/Tamil toggle in the header, persisted on the user. All strings are i18n keys. |
+| Weak network | Skeleton loaders, retry banners, "Waking the server…" overlay, paginated tables, cached lists. |
+| Responsive | Mobile-first. Tables collapse into cards below 640 px. A sidebar on desktop, a bottom tab bar for ART. |
+
+### 14.2 Navigation by role
+
+| Role | Home | Menu |
+|---|---|---|
+| MGR / ADM | Dashboard | Dashboard · Orders · Customers · Products · Inventory · Procurement · Batches · Artisans · Quality · Wages · Reports · AI insights (· Users for ADM) |
+| STO | Inventory | Inventory · Purchase orders · Suppliers · Orders (read) |
+| SUP | Today's batches | Batches · Attendance · Verification · Artisans (read) |
+| INS | Quality queue | Quality · Batches (read) |
+| ACC | Wages | Wages · Payments · Reports · Artisans (read) |
+| ART | My work | My work · Attendance · My wages |
+
+The server remains the authority. Hiding menu items is usability, not security.
+
+### 14.3 Screens
+
+| Route | Roles | Components and data | APIs | Operations |
+|---|---|---|---|---|
+| `/login` | Public | Phone/email, password, language toggle, "Waking server…" state | `POST /auth/login`, `GET /health` | Sign in, redirect to the role home. |
+| `/dashboard` | MGR, ADM (cards by role) | KPI cards from Part 1 FR-2, activity feed, low-stock list, 2 charts (enhancement: production vs plan, defects by category) | `/dashboard/summary`, `/dashboard/activity` | Drill into orders, stock, wages. |
+| `/customers`, `/customers/:id` | MGR, ADM | Searchable list, form, order history | `/customers` | Create, edit, "New order". |
+| `/orders` | Staff | Status filter chips, deadline highlighting | `/orders` | Open or create. |
+| `/orders/new` | MGR | Customer picker, product lines (qty, price), deadline, live BOM preview | `/customers`, `/products`, `/products/:id/bom/calculate` | Save DRAFT. |
+| `/orders/:id` | Staff | Tabs: Overview · **Materials** (plan table, shortage in red, recommendation card with source badge) · Batches · Quality · Timeline | `/orders/:id`, `check-materials`, `confirm`, `/ai/inventory-recommendation`, `deliver`, `cancel` | Check materials, Confirm, "Create PO from shortage", Deliver, Cancel. |
+| `/products`, `/products/:id` | MGR (others read) | Catalogue, **BOM editor** (lines, wastage %, live cost), wage rates tab (ACC edits) | `/products`, `/products/:id/bom`, `/wage-rates` | Edit BOM (new version), add a rate. |
+| `/inventory` | STO, MGR, ACC, SUP | Materials table with onHand, reserved, **available**, reorder status. Low-stock filter. | `/materials` | Add material. |
+| `/inventory/:id` | STO, MGR | Ledger table, "Adjust / Scrap / Return" modal | `/materials/:id`, `/inventory/movements`, `/inventory/reconcile` | Post a movement (reason required), run a drift check. |
+| `/purchase-orders`, `/:id` | MGR, STO, ACC | PO list, create form prefilled from the plan, detail with a **Receive goods** button | `/purchase-orders`, `/suppliers` | Create, receive (confirm dialog), cancel. |
+| `/suppliers` | MGR, STO | CRUD list | `/suppliers` | Add, edit. |
+| `/batches` | MGR, SUP, INS | List with progress bars | `/batches` | Create batch. |
+| `/batches/:id` | MGR, SUP, STO, INS | Header (QR, enhancement B3), **Issue materials** button, assignment table (artisan, task, qty, done), entries, inspections, progress | `/batches/:id`, `issue-materials`, `/assignments`, `/artisans` | Issue materials, assign, close. |
+| `/artisans`, `/artisans/:id` | MGR, ADM (SUP read) | Roster, skills chips, month's output (no wage amounts for SUP in lists) | `/artisans` | Add, edit, create login (ADM). |
+| `/attendance` | SUP | Date picker, artisan list with large P / A / H toggles, "Mark all present" | `/attendance`, `/attendance/bulk` | Save the day. |
+| `/verification` | SUP, MGR | Queue of `SUBMITTED` entries with artisan, task, qty; checkbox select | `/production-entries?status=SUBMITTED`, `verify`, `verify-bulk`, `reject` | Verify, bulk-verify, reject with a reason. |
+| `/quality`, `/quality/batches/:id` | INS | Queue; inspection form (inspected, accepted, defects: category, qty, entry tag, disposition); re-inspection form | `/quality/queue`, `/batches/:id/inspections` | Record an inspection. The form auto-computes rejected = inspected − accepted. |
+| `/wages` | ACC (MGR, SUP read) | Period picker, **preview table** with held units flagged ("2 held for rework"), "Generate wages" | `/wages/preview`, `/wages/run`, `/wages` | Preview, run. |
+| `/payments` | ACC (MGR read) | Pending wages grouped by artisan, "Pay" dialog (method, reference), register | `/wages?status=PENDING`, `/payments` | Pay one artisan, "Pay all". Each uses its own `Idempotency-Key`. |
+| `/reports` | By role | 3 MVP reports as filtered tables (CSV is enhancement B5) | `/reports/*` | Filter, print. |
+| `/ai` | Staff except ART | Chat box, suggested-question chips from `/ai/tools`, answer card with "Rule-based, data-grounded" badge and the `toolsUsed` list, forecast panel with an `INSUFFICIENT_DATA` state | `/ai/ask`, `/ai/tools`, `/ai/forecast` | Ask, view the forecast. |
+| `/admin/users` | ADM | Users table | `/users` | Create, deactivate, reset password. |
+
+### 14.4 Artisan mobile interface (`/me/*`, bottom tab bar, ≈ 360 px)
+
+| Screen | Contents | APIs | Actions |
+|---|---|---|---|
+| **My work** (home) | Today's assigned tasks as large cards: task, batch, "30 of 40 done", a big **Submit output** button | `/me/assignments`, `/me/entries` | Open the entry sheet: numeric stepper, today's date, Save. The server rejects it if attendance is not marked (the message is shown in Tamil/English). |
+| **Attendance** | Month grid with P/A/H colours | `/me/attendance` | Read-only. |
+| **My wages** | Total pending and total paid, list of wage slices ("40 towels × ₹55 = ₹2,200", with a "2 held for rework" chip), payments | `/me/wages`, `/me/payments` | Read-only. Only their own data. |
+
+Enhancement (B2): an offline banner. Entries are queued in IndexedDB with `clientRequestId` and sent when the network returns.
+
+### 14.5 Shared components and states
+
+`AppLayout`, `ProtectedRoute`, `DataTable` (responsive), `StatusBadge`, `FormField`, `NumberStepper`, `ConfirmDialog`, `EmptyState`, `ErrorState` (with retry), `Skeleton`, `ServerWakingBanner`, `LanguageToggle`, `SourceBadge` (`ai-service` or `node-fallback`). Toasts use the error `code` mapped to an i18n message.
+
+### 14.6 Tamil/English (draft translations, to be reviewed by a native speaker)
+
+| Key | English | Tamil |
+|---|---|---|
+| `auth.login` | Login | உள்நுழை |
+| `nav.myWork` | My work | என் வேலை |
+| `nav.attendance` | Attendance | வருகை |
+| `nav.wages` | Wages | ஊதியம் |
+| `nav.orders` | Orders | ஆர்டர்கள் |
+| `nav.stock` | Stock | இருப்பு |
+| `entry.submit` | Submit output | உற்பத்தியைச் சமர்ப்பி |
+| `entry.qty` | Quantity | எண்ணிக்கை |
+| `common.today` | Today | இன்று |
+| `common.save` | Save | சேமி |
+| `status.pending` | Pending | நிலுவையில் |
+| `status.verified` | Verified | சரிபார்க்கப்பட்டது |
+| `status.rejected` | Rejected | நிராகரிக்கப்பட்டது |
+| `status.paid` | Paid | செலுத்தப்பட்டது |
+| `wages.total` | Total earned | மொத்த வருமானம் |
+
+MVP priority: artisan screens first, then the supervisor screens, then the rest.
+
+---
+
+# PART 4 — SECTIONS 15–20
+
+## SECTION 15 — Node.js Backend Architecture
+
+### 15.1 Layering and routes
+
+The request pipeline is in Part 2 §11.1. This section adds the module structure. `app.js` mounts the routers below under `/api`.
+
+| Mount | Router | Module |
+|---|---|---|
+| `/auth`, `/users`, `/me` (profile) | `auth.routes`, `users.routes` | `auth` |
+| `/customers`, `/products` (incl. `/bom`), `/suppliers` | `masterdata.routes` | `masterdata` |
+| `/materials`, `/inventory` | `inventory.routes` | `inventory` |
+| `/orders` | `orders.routes` | `orders` |
+| `/purchase-orders` | `procurement.routes` | `procurement` |
+| `/batches`, `/production-entries` | `production.routes` | `production` |
+| `/artisans`, `/attendance` | `workforce.routes` | `workforce` |
+| `/quality`, `/inspections`, `/batches/:id/inspections` | `quality.routes` | `quality` |
+| `/wage-rates`, `/wages`, `/payments`, `/me/*` | `wages.routes` | `wages` |
+| `/dashboard`, `/reports`, `/notifications`, `/audit-logs` | `*.routes` | read-side |
+| `/ai`, `/health` | `ai.routes`, `health.routes` | `ai` |
+
+**Layer rules**
+
+| Layer | Does | Must not |
+|---|---|---|
+| `*.routes.js` | Maps path → middleware chain → controller. | Contain logic. |
+| `*.controller.js` | Reads the validated request, calls **one** service function, shapes the response. | Touch models. |
+| `*.service.js` | Business rules, state transitions, orchestration, audit calls. | Read `req`/`res`. |
+| `*.model.js` | The Mongoose schema, indexes and static helpers. | Be imported by other modules (C6). |
+| `*.validator.js` | Zod schemas per endpoint (`body`, `params`, `query`). | Hold business rules. |
+
+### 15.2 Middleware (files in `common/middleware`)
+
+`requestId`, `authenticate`, `authorize(permission)`, `scopeToSelf` (ART), `validate(schema)`, `rateLimit` (login and general), `notFound`, and `errorHandler` (in `common/errors`). Their order is as in Part 2.
+
+### 15.3 Authentication and role authorization
+
+- `authenticate`: verifies the JWT (HS256), loads the user by `sub`, rejects if missing or `INACTIVE`, and sets `req.user = {id, role, artisanId}`.
+- Authorization is by **permission names** mapped to roles in one file, so a route reads `authorize('orders:confirm')` and tests can iterate the map.
+
+```js
+// config/permissions.js
+export const PERMISSIONS = {
+  'orders:confirm':   ['MANAGER','ADMIN'],
+  'po:receive':       ['STOREKEEPER','MANAGER','ADMIN'],
+  'inspection:create':['INSPECTOR'],
+  'wages:run':        ['ACCOUNTANT'],
+  'payments:create':  ['ACCOUNTANT'],
+  'entries:create':   ['ARTISAN','SUPERVISOR'],
+  // … one line per route
+};
+export const authorize = (perm) => (req, _res, next) =>
+  PERMISSIONS[perm]?.includes(req.user.role) ? next() : next(new AppError('FORBIDDEN', 403));
+```
+- `scopeToSelf` forces `artisanId = req.user.artisanId` for `/me/*` and for artisan-created entries. Any client-supplied `artisanId` is ignored.
+
+### 15.4 Validation example
+
+```js
+export const createPayment = {
+  body: z.object({
+    artisanId: objectId,
+    wageEntryIds: z.array(objectId).min(1).max(50),
+    method: z.enum(['CASH','UPI','BANK_TRANSFER']),
+    referenceNo: z.string().max(50).optional(),
+  }).strict(),
+  headers: z.object({ 'idempotency-key': z.string().uuid() }),
+};
+```
+`.strict()` rejects unknown keys, which also blocks operator-injection objects.
+
+### 15.5 Error handling
+
+- `AppError(code, status, message, details)` is the only expected error type. `asyncHandler` wraps controllers (Express 4.x).
+- `errorHandler` maps: `ZodError`→422 `VALIDATION_ERROR` · Mongo duplicate key `11000`→409 (`IDEMPOTENCY` or `DUPLICATE`, by index name) · `CastError`→422 · JWT errors→401 · anything else→500 with a generic message. It logs with the request id and returns no stack in production.
+
+### 15.6 Audit logging
+
+`audit.log({actor, action, entityType, entityId, before, after, summary, requestId})` is called by **services**, not controllers, inside the same flow. Failures in logging are caught and written to pino so the business operation is not lost.
+
+| Action examples | Raised in |
+|---|---|
+| `LOGIN`, `USER_CREATED`, `USER_DEACTIVATED` | auth/users |
+| `ORDER_CONFIRMED`, `ORDER_CANCELLED`, `ORDER_DELIVERED` | orders |
+| `PO_CREATED`, `PO_RECEIVED` | procurement |
+| `STOCK_ADJUSTED` (manual only; automatic movements are already in the ledger) | inventory |
+| `BATCH_CREATED`, `MATERIALS_ISSUED`, `ENTRY_VERIFIED`, `ENTRY_REJECTED` | production |
+| `INSPECTION_RECORDED` | quality |
+| `WAGES_GENERATED`, `PAYMENT_RECORDED`, `PAYMENT_RECONCILED`, `WAGE_RATE_CREATED` | wages |
+
+### 15.7 Transactions and idempotency helpers
+
+```js
+// common/utils/withTransaction.js
+export async function withTransaction(fn) {
+  if (!db.transactionsSupported) return fn(null);          // fallback mode: services rely on guards + keys
+  const session = await mongoose.startSession();
+  try { return await session.withTransaction(() => fn(session)); }
+  finally { await session.endSession(); }
+}
+// common/utils/idempotency.js
+export const stockKey = (ref, id, type, materialId) => `${ref}:${id}:${type}:${materialId}`;
+export const wageKey  = (entryId, cumQty) => `WE:${entryId}:${cumQty}`;
+```
+Every service function that spans several writes has the same shape: validate state → `withTransaction(session => steps…)`, where every step is idempotent by key or guarded by a conditional update. It must behave correctly with `session === null`.
+
+### 15.8 Cross-module communication
+
+There is no event bus. Modules call each other's **service functions** only. Dependencies point one way:
+
+| Module | May import (services) |
+|---|---|
+| `inventory`, `workforce`, `auth` | — (leaf modules) |
+| `masterdata` | `inventory` (read materials) |
+| `orders` | `masterdata`, `inventory` |
+| `procurement` | `inventory`, `orders`, `masterdata` |
+| `production` | `orders`, `inventory`, `workforce`, `masterdata` |
+| `quality` | `production`, `orders` |
+| `wages` | `production`, `workforce`, `masterdata` |
+| `dashboard`, `reports`, `ai` | read helpers of any module (never write) |
+| `audit`, `common` | imported by all |
+
+Key orchestrations:
+
+| Flow | Steps (all through services) |
+|---|---|
+| Confirm order | `masterdata.explodeBom` → `inventory.getAvailability` → compute plan (pure function) → `inventory.reserve` ×N → `orders.transition`. |
+| Receive PO | `procurement.receivePO` → `inventory.receive` ×N → `orders.onStockReceived(orderId)` → `inventory.reserve` for the shortage → `orders.transition`. |
+| Issue materials | `production.issueMaterials` → `inventory.issue` ×N → `orders.transition(IN_PRODUCTION)`. |
+| Verify entry | `production.verifyEntry` → update batch counters → when complete, `orders.transition(QUALITY_CHECK)`. |
+| Inspection | `quality.record` → `production.applyHolds` (entry `heldQty`/`scrappedQty`) → `production.updateBatchCounters` → `orders.markProgress(acceptedQty)`. |
+| Wage run | `wages.run` → `production.listEligibleEntries` → insert keyed wage entries → update `entry.wageGeneratedQty`. |
+| Payment | `wages.recordPayment` → insert payment → conditional entry update → set `RECORDED`. |
+
+```mermaid
+sequenceDiagram
+  participant C as procurement.controller
+  participant P as procurement.service
+  participant I as inventory.service
+  participant O as orders.service
+  C->>P: receivePO(poId, key)
+  P->>P: PO APPROVED→RECEIVED (conditional)
+  P->>I: receive(material, qty) ×N
+  P->>O: onStockReceived(orderId)
+  O->>I: reserve(shortage) ×N
+  O->>O: transition(READY_FOR_PRODUCTION)
+  P-->>C: result + audit
+```
+
+`config/env.js` validates the environment with Zod at boot and exits with a clear message if a variable is missing.
+
+---
+
+## SECTION 16 — Python FastAPI Architecture
+
+The service is **stateless, optional and database-free**. It trusts only requests carrying the internal key.
+
+```
+ai-service/
+├─ app/
+│  ├─ main.py            # FastAPI app, routers, exception handlers
+│  ├─ config.py          # INTERNAL_API_KEY, LOG_LEVEL
+│  ├─ security.py        # X-Internal-Key dependency
+│  ├─ schemas/           # pydantic models: inventory.py, forecast.py, insights.py
+│  ├─ routers/           # inventory.py, forecast.py, insights.py, health.py
+│  └─ services/          # inventory.py, forecast.py, summarize.py (pure functions)
+├─ tests/
+└─ requirements.txt      # fastapi, uvicorn, pydantic, pandas, numpy
+```
+
+### 16.1 Endpoints
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/health` | none (no data) | `{status:"ok",version,uptimeSec}` for Render and warm-up. |
+| POST | `/v1/inventory/recommend` | key | The rule-based recommendation (mirror of the Node formula). |
+| POST | `/v1/demand/forecast` | key | Statistical forecast or `INSUFFICIENT_DATA`. |
+| POST | `/v1/insights/summarize` | key | Template-based summary of tool results (optional). |
+
+### 16.2 Schemas
+
+```json
+// POST /v1/inventory/recommend — request
+{"requestId":"req_1","orderQty":100,"items":[
+ {"materialId":"rm_yarn","code":"RM-YARN40","unit":"kg","qtyPerUnit":0.3,"wastagePercent":5,
+  "onHand":20,"reserved":5,"reservedForThisOrder":0,"reorderLevel":10,"packSize":5,"openPoQty":0}]}
+// response
+{"method":"RULE_BASED","isMachineLearning":false,"items":[
+ {"materialId":"rm_yarn","requiredQty":31.5,"available":15,"shortage":16.5,"projectedAfter":-16.5,"status":"SHORTAGE","recommendedQty":30,"warnings":[]}],
+ "warnings":[]}
+```
+`available = onHand − (reserved − reservedForThisOrder)`. This is the C1 pre-reservation view.
+
+```json
+// POST /v1/demand/forecast — request
+{"productId":"prd_twl1","horizonWeeks":4,"series":[{"weekStart":"2026-09-21","qty":40},{"weekStart":"2026-09-28","qty":55}]}
+// response
+{"status":"OK","method":"SES","isMachineLearning":false,"forecast":[{"weekStart":"2026-12-14","qty":74}],
+ "indicativeRange":{"low":59,"high":89},"warnings":["Statistical extrapolation; not validated for festival seasons"]}
+// or {"status":"INSUFFICIENT_DATA","method":null,"forecast":[],"message":"Need at least 4 weeks with orders","fallback":{"avgWeeklyQty":47.5,"weeksUsed":3}}
+```
+```json
+// POST /v1/insights/summarize — request
+{"intent":"low_stock","language":"en","toolResults":[{"tool":"get_low_stock","data":{"items":[{"code":"RM-YARN40","available":15,"reorderLevel":10}]}}]}
+// response
+{"answer":"1 material is near its reorder level: Cotton yarn 40s (available 15 kg, reorder at 10 kg).","highlights":["RM-YARN40"],"isGenerative":false}
+```
+Validation: Pydantic rejects unknown fields (`extra="forbid"`), non-positive `packSize`, negative stock, and series over 104 points.
+
+### 16.3 Authentication
+
+```python
+# security.py
+import hmac
+from fastapi import Header, HTTPException
+from .config import settings
+
+async def require_key(x_internal_key: str = Header(default="")):
+    if not settings.internal_api_key or not hmac.compare_digest(x_internal_key, settings.internal_api_key):
+        raise HTTPException(status_code=401, detail="invalid key")
+```
+Routers declare `dependencies=[Depends(require_key)]`. CORS is **not** enabled, because only Node calls this service. If `INTERNAL_API_KEY` is unset the service refuses all keyed calls.
+
+### 16.4 Integration with Node (`modules/ai/ai.client.js`)
+
+| Aspect | Behaviour |
+|---|---|
+| Transport | `fetch` to `AI_SERVICE_URL` (public HTTPS), header `X-Internal-Key`. |
+| Timeout | `AI_TIMEOUT_MS` = 3000 ms. Longer (25 s) only for `/api/health?deep=1` (wake-up). |
+| Retry | One retry on network error only. Never on 4xx. |
+| Circuit breaker | After 3 consecutive failures, skip the AI for 60 s and go straight to the fallback. |
+| Fallback | Inventory → the Node pure function. Forecast → Node returns `{status:"UNAVAILABLE"}` and the UI hides the panel. Summaries → the Node template. The response always has `source: "ai-service" \| "node-fallback" \| "node-template"`. |
+| Parity guard | For inventory, if the AI numbers differ from the Node calculation, Node returns **its own** values, adds `parityMismatch:true` and logs a warning. |
+
+### 16.5 Errors and health
+
+| Case | Response |
+|---|---|
+| Missing or bad key | 401 |
+| Schema violation | 422 with pydantic details |
+| Computation error | 500 `{error:"computation_failed"}`, with no stack trace |
+| Slow or cold | The Node timeout triggers the fallback. The Python side does nothing special. |
+
+Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. The service has no local state, so a restart or sleep loses nothing.
+
+---
+
+## SECTION 17 — AI Algorithms and Manufacturing Business Logic
+
+### 17.1 Rule-based inventory recommendation (MVP, priority A12)
+
+**Honest label:** "Rule-based recommendation". It is a deterministic formula, not machine learning. The API returns `isMachineLearning:false`.
+
+**Inputs:** the order lines and the active BOM, per material `onHand`, `reserved`, `reorderLevel`, `packSize`, and `reservedForThisOrder` (0 before confirmation).
+
+**Logic** (the locked rules, applied to the pre-reservation availability of C1):
+```
+available      = onHand − (reserved − reservedForThisOrder)
+required       = Σ over lines of qtyPerUnit × qty × (1 + wastage%)          → roundQty(3)
+shortage       = max(0, required − available)
+projectedAfter = available − required
+status         = SHORTAGE if shortage>0; BELOW_REORDER if projectedAfter<reorderLevel; else OK
+recommendedQty = ceil( max(0, required + reorderLevel − available) / packSize ) × packSize
+```
+**Output:** per material `{requiredQty, available, shortage, projectedAfter, status, recommendedQty, warnings}`. A warning is added if `openPoQty > 0` ("an open PO already covers X"). This is display-only and does not change the formula.
+
+**Implementation:** the pure function `computeMaterialPlan(items, orderQty)` lives in `modules/inventory/inventory.calc.js`. The Python mirror is `services/inventory.py`. **Both must pass the same golden fixture** `contracts/inventory-recommendation.fixture.json`.
+
+**Example (the 100-towel case is in Part 2 §7.3). A second case, 250 towels, with the same opening stock:**
+
+| Material | required | available | shortage | recommendedQty |
+|---|---|---|---|---|
+| Cotton yarn | 0.30×250×1.05 = 78.75 | 15 | 63.75 | ceil((78.75+10−15)/5)=ceil(14.75)=15 → **75 kg** |
+| Reactive dye | 0.012×250×1.10 = 3.3 | 2.5 | 0.8 | ceil((3.3+2−2.5)/1)=3 → **3 kg** |
+| Border thread | 0.020×250×1.05 = 5.25 | 3 | 2.25 | ceil((5.25+1−3)/0.5)=ceil(6.5)=7 → **3.5 kg** |
+| Packaging bag | 250 | 60 | 190 | ceil((250+20−60)/50)=ceil(4.2)=5 → **250 pc** |
+
+**Limitations:** it ignores supplier lead time, price breaks, demand beyond this order, and shelf life. It is correct only if the BOM and stock are accurate.
+
+### 17.2 Demand forecasting (enhancement B4)
+
+**Inputs:** weekly sums of line quantity for a product, built by Node from orders with status ≥ `CONFIRMED` (not DRAFT or CANCELLED), zero-filled by ISO week, completed weeks only.
+
+**Method selection**
+
+| History (weekly points `n`) | Method | Formula |
+|---|---|---|
+| `nonZeroWeeks < 4` or `n < 4` | **INSUFFICIENT_DATA** | No forecast. Return `fallback.avgWeeklyQty` (mean of the available weeks, labelled "average, not a forecast") when ≥ 1 week exists. |
+| 4 ≤ n ≤ 11 | Moving average | `forecast = mean(last min(4,n) weeks)` |
+| n ≥ 12 | Simple exponential smoothing, α = 0.3 (fixed, not fitted) | `l₀ = y₁; lₜ = α·yₜ + (1−α)·lₜ₋₁; forecast = lₙ` (flat) |
+
+Seasonal-naive from Part 2's list is dropped: 12 weeks cannot show a seasonal pattern.
+
+**Indicative range:** `forecast ± RMSE` of the one-step in-sample errors `eₜ = yₜ − lₜ₋₁`. It is labelled "indicative", **not a confidence interval**.
+
+**Example (the seeded 12-week demand: 40, 55, 35, 60, 45, 50, 70, 65, 55, 80, 75, 90; hand-calculated, to be reproduced by the pytest):**
+- SES final level l₁₂ ≈ **74** towels/week. RMSE ≈ 15, so the range is ≈ 59–89.
+- The mean one-step error is ≈ +10, a systematic under-forecast because demand is trending upward. The UI therefore shows "recent 4-week average 75" beside it (60+75... computed live) and warns that smoothing lags trends.
+- Moving-average check with the first 6 weeks: (35+60+45+50)/4 = 47.5 → 48.
+
+**Material implication:** Node multiplies the forecast by the BOM, for example 74 towels → 0.30×74×1.05 ≈ 23.3 kg yarn per week.
+
+**Limitations:** it is statistics on small data, with no festival or season effect, no price effect, and no accuracy claim. **Priority:** enhancement, only after the A-chain is green.
+
+### 17.3 Manufacturing insights assistant (MVP, priority A13)
+
+**Design:** a fixed-tool, **non-generative** assistant. Node's intent router picks approved tools. The tools run real queries. The answer is composed **only** from tool output with templates. The UI badge reads "Rule-based, data-grounded". It is not an LLM. An optional LLM phrasing layer (B7) is off by default and out of scope.
+
+| Tool | Args | Source | Roles |
+|---|---|---|---|
+| `get_dashboard_summary` | — | dashboard aggregation | MGR, ADM |
+| `get_low_stock` | — | materials | STO, MGR, ADM |
+| `get_material_shortages` | `orderNo` | `order.materialPlan` | STO, MGR, ADM |
+| `get_order_status` | `orderNo` | orders | Staff |
+| `get_production_progress` | `batchNo` | batches | SUP, MGR, ADM |
+| `get_quality_summary` | `batchNo?` | inspections | INS, SUP, MGR, ADM |
+| `get_pending_wages` | — | wage entries | ACC, MGR, ADM |
+| `get_forecast` | `sku` | the forecast service | MGR, ADM |
+
+**Routing:** lowercase keyword rules (`short`, `low stock`, `progress`, `defect`, `wage`, `status`, `forecast`) plus entity extraction by regex (`ORD-\d{4}-\d{4}`, `BATCH-\d{4}`). Unmatched questions get "I can answer questions about: …" (the `/ai/tools` list). Tools outside the caller's role are never offered or executed. Only one or two tools run per question.
+
+**Grounding rules:** every number in an answer comes from a tool result. If a tool returns no data, the answer says so. There is no free-form query execution and no write action.
+
+**Example:** "What is short for ORD-2026-0001?" → `get_material_shortages` → *"ORD-2026-0001 is short of 2 materials: Cotton yarn 40s by 16.5 kg and Packaging bag by 40 pc."* (`source: node-template`).
+
+**Limitations:** English keywords only in the MVP (Tamil questions are future scope). Paraphrases outside the rules are not understood. It is a query router and not a reasoning agent.
+
+### 17.4 Image-based quality inspection — future scope
+
+Not attempted. It needs a labelled defect dataset and validation, and any accuracy claim made without them would be unsupported. The `qualityInspections.defects` structure already records defect categories, which is the future training signal.
+
+---
+
+## SECTION 18 — Security Architecture
+
+| Area | MVP implementation | Priority |
+|---|---|---|
+| Password hashing | `bcryptjs`, cost 10 (a higher cost slows login on free CPUs). Minimum 8 characters. Seed passwords come from `SEED_DEFAULT_PASSWORD` and are never committed. | MVP |
+| JWT | HS256. `JWT_SECRET` ≥ 32 random bytes. Claims `{sub, role}`. Expiry 8 h for the demo. The user is re-read on every request, so deactivation is immediate. Logout discards the token client-side. | MVP |
+| RBAC | The central `PERMISSIONS` map (15.3) plus `scopeToSelf`. A table-driven test loops every route × every role. | MVP |
+| Route protection | Everything except `/auth/login` and `/health` goes through `authenticate`. React `ProtectedRoute` is cosmetic only. | MVP |
+| Input validation | Zod `.strict()` on every body, query and param. ObjectId format checks. Body limit 100 kb. | MVP |
+| MongoDB sanitization | `mongoose.set('sanitizeFilter', true)`, strict Zod schemas that never pass raw objects into filters, and `express-mongo-sanitize`. *Unverified:* compatibility of that package with your Express version. Pin Express 4.x or use a small custom middleware that strips `$`/`.` keys. | MVP |
+| Rate limiting | `express-rate-limit`: login 10 per 15 min per IP, general 300 per 15 min. `app.set('trust proxy', 1)` behind Render. The in-memory store resets on restart, which is acceptable for the MVP. | MVP |
+| CORS | Allowlist from `CORS_ORIGINS` (the static-site URL plus localhost in dev). No wildcard. Credentials are off, because Bearer headers are used. | MVP |
+| Headers | `helmet` defaults. HTTPS is provided by Render. | MVP |
+| Secrets | Render dashboard environment variables. `.env` is gitignored. `.env.example` holds names only. A secret scan with Amazon Q before pushing. Rotate anything ever pasted into a prompt or chat. | MVP |
+| Atlas access | A dedicated DB user with `readWrite` on the app database only. *Assumption:* Render free instances have no fixed outbound IP, so the Atlas network allowlist is `0.0.0.0/0` for the demo. The compensating controls are a strong generated password, TLS and least privilege. Tighten it afterwards. | MVP |
+| Internal service | `X-Internal-Key` compared in constant time. The AI service has no CORS and no DB. | MVP |
+| Artisan privacy | Collect only name, phone, village, skills and payment preference. No ID numbers, bank numbers or photos. Artisans see only their own records. | MVP |
+| Wage privacy | Wage endpoints are role-gated (ACC, MGR, SUP, ADM read). `/me/*` ignores any supplied id. The dashboard shows aggregates. Supervisor artisan lists do not include amounts. Logs never contain amounts per person at `info` level. | MVP |
+| Logging | pino with `redact: ['req.headers.authorization','*.password','*.passwordHash']`. Request ids. | MVP |
+| Audit logging | 15.6, append-only, no secrets. | MVP |
+| Errors | No stack traces in production. A generic message for auth failures. | MVP |
+| Dependency hygiene | `npm audit` and `pip-audit` once, before the freeze. | MVP |
+| Account lockout, refresh tokens, forced first-login password change | — | Enhancement |
+| OTP/2FA, WAF, encryption at rest beyond Atlas defaults | — | Future |
+
+---
+
+## SECTION 19 — Testing Strategy
+
+*No tests are claimed to have passed. Every number below is a specification that **must be executed**. Expected values were computed by hand. If the code disagrees, investigate both.*
+
+### 19.1 Layers
+
+| Layer | Tool | Scope | When |
+|---|---|---|---|
+| Unit (pure functions) | Vitest | `computeMaterialPlan`, `roundQty`, wage calculation, status transition whitelist, `STOCK_RULES` | Every commit |
+| DB / service | Vitest + `mongodb-memory-server` (replica-set mode) | Ledger invariants, conditional updates, concurrency, unique indexes | Each milestone gate |
+| API | Vitest + Supertest | Auth, RBAC matrix, validation, workflows | Each milestone gate |
+| Frontend | Vitest + React Testing Library | Guards, forms, i18n, key screens | Before freeze |
+| AI service | pytest + FastAPI `TestClient` | Auth, parity fixture, forecast | After M7 |
+| Deployment smoke | `scripts/smoke.mjs` | The live URLs | After every deploy |
+| End-to-end | Supertest script + manual UI run | The full workflow (19.7) | Gate G2 and before the demo |
+
+*Hardware note:* the in-memory replica set uses a few hundred MB, so run it with a single worker (`vitest --pool=forks --poolOptions.forks.singleFork`) and not while a local LLM is loaded. Playwright is skipped for the same reason, and the UI E2E is a manual checklist.
+
+### 19.2 Calculation tests
+
+**BOM / inventory (golden fixture, run in Node and Python)**
+
+| Case | Input | Expected |
+|---|---|---|
+| Demo 100 towels | Part 2 §7.3 stock | required 31.5 / 1.32 / 2.1 / 100 · shortage 16.5 / 0 / 0 / 40 · recommended 30 / 1 / 0.5 / 100 · status SHORTAGE / BELOW_REORDER / BELOW_REORDER / SHORTAGE |
+| 250 towels | Same stock | recommended 75 / 3 / 3.5 / 250 (17.1) |
+| Float noise | dye 0.012 × 100 × 1.10 | exactly `1.32` after `roundQty` |
+| No shortage | yarn onHand 100, reserved 0, required 31.5 | shortage 0, projectedAfter 68.5, status OK |
+| Pre-reservation view | yarn onHand 20, reserved 20, `reservedForThisOrder` 15 | available 15 |
+| Zero qty | order qty 0 | 422 at the API |
+
+**Stock movement guards:** reserving 16 against available 15 → `INSUFFICIENT_STOCK` and counters unchanged. Issue 31.5 with reserved 36.5 and onHand 50 → onHand 18.5, reserved 5. After every test, `onHand = Σ onHandDelta` and `reserved = Σ reservedDelta`.
+
+**Production calculations**
+
+| Case | Input | Expected |
+|---|---|---|
+| Batch progress | verified weaving 100, dyeing 100, finishing 60 | progress = min of the tasks / planned = 60 % |
+| Ready for QC | all three tasks 100 of 100 | batch `PENDING_QC`, order `QUALITY_CHECK` |
+| Over-assignment | assigned 40, submitted 30 then 15 | the second is rejected 409 |
+| No attendance | entry on a day with no record | 409 `NO_ATTENDANCE` |
+
+**Quality**
+
+| Case | Input | Expected |
+|---|---|---|
+| Valid inspection | inspected 100, accepted 98, defect 2 REWORK | rejected 2, rework 2, scrap 0, batch `REWORK` |
+| Invariant break | accepted 98, defects total 3 | 422 |
+| Re-inspection too large | outstanding 2, inspect 3 | 422 |
+| Untagged defect | defect without `productionEntryId` | no entry `heldQty` change (cluster absorbs it) |
+
+**Wage (deterministic)**
+
+| Case | Input | Expected |
+|---|---|---|
+| Plain | E-W1 verified 30, held 0, rate 5500 | qty 30, ₹1,650 (165000 paise) |
+| Held units | E-W3 verified 40, held 2 | payable 38 → ₹2,090 |
+| Release after re-inspection | E-W3 after the release, already generated 38 | new slice qty 2 → ₹110, key `WE:E-W3:40` |
+| Idempotent re-run | run twice | second run: created 0 |
+| Attributable scrap | verified 40, scrapped 1, held 0 | payable 39 |
+| Rate by work date | rate change effective after the work date | the old rate is used |
+| Not eligible | batch `PENDING_QC` | no wage entry |
+
+**Payment idempotency**
+
+| Case | Expected |
+|---|---|
+| Same key twice | one `paymentRecords` document, the second response has `replayed:true` |
+| New key, same entries | 409 `ALREADY_PAID`, no new payment |
+| 10 parallel requests, different keys, same entries | exactly 1 succeeds. The unique multikey index and the conditional update guarantee it. |
+| Entries of another artisan | 422 |
+| Simulated crash after the payment insert | the payment is `INITIATED`. `reconcile` completes it. Entries are `PAID` once. |
+
+### 19.3 Authentication and role permission tests
+
+- Login: success, wrong password (a generic 401), inactive user, rate-limit trip at the 11th attempt, a malformed identifier object (`{"$ne":null}`) → 422.
+- Token: expired, tampered, deactivated user after issue → 401.
+- **RBAC matrix:** a table-driven test iterates `PERMISSIONS × roles` and asserts 2xx/422 for the allowed roles and 403 for the rest.
+- ART scoping: an artisan sending another `artisanId` gets only their own data. `/me/wages` never leaks other rows.
+- ADM cannot run wages or record payments (403).
+
+### 19.4 Database tests
+
+Unique-index tests (order number, idempotency keys, `{artisanId,dateKey}`, the multikey payment index). Concurrency: 10 parallel reserves of 2 kg against 15 available → exactly 7 succeed, final reserved = 14, and the invariants hold. A randomized sequence of 200 valid operations ends with zero reconcile drift. The transaction probe runs both with and without transactions (`USE_TRANSACTIONS=off`), and the workflow test must pass in both modes.
+
+### 19.5 Frontend tests
+
+Route guards by role. Login form errors. Order form validation. The shortage table renders red rows and the `SourceBadge`. The artisan entry form blocks a quantity of 0. The language toggle changes keys. `ServerWakingBanner` appears on a delayed `/health`.
+
+### 19.6 AI service and deployment smoke tests
+
+**pytest:** a missing key → 401. The golden fixture parity with Node. `INSUFFICIENT_DATA` with 3 weeks. Moving average with 6 weeks gives 48. SES with the 12-week seed gives ≈ 74 (±1 rounding). Invalid schema → 422. **Node side (mocked server):** a 500 response, a 4 s delay and a dead host each produce `source:"node-fallback"` and the circuit breaker opens after 3 failures.
+
+**`scripts/smoke.mjs` (run against the live URLs):**
+
+| # | Check | Expected |
+|---|---|---|
+| 1 | `GET /api/health` | 200, `db:"up"`, transaction probe reported |
+| 2 | `GET /health` on the AI service | 200 |
+| 3 | Login as manager | 200 and a token |
+| 4 | `GET /api/materials` | 4 materials |
+| 5 | `POST /ai/inventory-recommendation` on a scratch DRAFT order | `source:"ai-service"` (after the warm-up) |
+| 6 | Wrong role on a protected route | 403 |
+| 7 | No token | 401 |
+| 8 | Browser origin of the static site | no CORS error on login |
+| 9 | `GET /inventory/reconcile` | drift 0 for all four materials |
+
+### 19.7 The complete end-to-end scenario
+
+Run it as `backend/tests/e2e/workflow.e2e.test.js` and manually through the UI. It uses the seed from Section 24 (stock from Part 2 §7.3). Money is shown in ₹ (the API uses paise).
+
+| # | Action (role) | Input | Expected result |
+|---|---|---|---|
+| 1 | Create customer (MGR) | "Kovai Home Linens" | `CUST-…` created |
+| 2 | Create order (MGR) | 1 line TWL-001 × 100 @ ₹260, deadline +14 d | `DRAFT`, total ₹26,000 |
+| 3 | BOM calculate | `qty=100` | yarn 31.5, dye 1.32, border 2.1, bags 100 |
+| 4 | Check materials | — | shortage yarn 16.5, bags 40. Recommended 30 / 1 / 0.5 / 100. **No stock change.** |
+| 5 | Confirm order | `Idempotency-Key` K1 | Reserved: yarn 15, dye 1.32, border 2.1, bags 60. Order `AWAITING_MATERIALS`. Stock (onHand/reserved): yarn 20/20, dye 3/1.82, border 4/3.1, bags 60/60. |
+| 6 | Create PO (MGR) | yarn 30 @ ₹320, dye 1 @ ₹600, border 0.5 @ ₹400, bags 100 @ ₹3, linked to the order | `PO-0001` `APPROVED`, total ₹10,700 |
+| 7 | Receive PO (STO) | K2 | Receipts. Stock: yarn 50, dye 4, border 4.5, bags 160. Auto-reserve yarn 16.5 and bags 40. Reserved: yarn 36.5, dye 1.82, border 3.1, bags 100. Order `READY_FOR_PRODUCTION`. **Replay K2:** no change, `replayed:true`. |
+| 8 | Create batch + issue (MGR/STO) | plannedQty 100, K3 | `ISSUE`s. Stock onHand/reserved: yarn 18.5/5, dye 2.68/0.5, border 2.4/1, bags 60/0. Order `IN_PRODUCTION`. |
+| 9 | Assign tasks (SUP) | Meena WEAVING 40, Lakshmi WEAVING 30, Selvi WEAVING 30, Murugan DYEING 100, Kavitha FINISHING 100 | 5 assignments, batch `IN_PROGRESS` |
+| 10 | Attendance (SUP) | The 3 dates in Section 24 | Records created. Re-marking updates, with no duplicate. |
+| 11 | Production entries (ART / SUP) | E-W1 30, E-W2 30, E-W3 40, E-D1 100, E-F1 100 | All `SUBMITTED`. **Negative tests:** an entry on an absent day → `NO_ATTENDANCE`. Qty above the assignment → 409. |
+| 12 | Verify (SUP) | all 5 | `VERIFIED`. Batch `PENDING_QC`, order `QUALITY_CHECK`. |
+| 13 | Inspection 1 (INS) | inspected 100, accepted 98, defect COLOUR_BLEED 2 → E-W3, REWORK, K4 | `QI-0001`. Batch `REWORK`. E-W3 `heldQty 2`. Order accepted 98, status `IN_PRODUCTION`. |
+| 14 | Wage preview (ACC) | period | Meena 38 → ₹2,090. Total ₹6,890. |
+| 15 | Re-inspection (INS) | inspected 2, accepted 2, item E-W3 accepted 2, K5 | `QI-0002`. Batch `QC_PASSED`. E-W3 `heldQty 0`. Order accepted 100, `READY_FOR_DELIVERY`. |
+| 16 | Wage run (ACC) | period | 5 wage entries: Meena ₹2,200, Lakshmi ₹1,650, Selvi ₹1,650, Murugan ₹800, Kavitha ₹700. Total ₹7,000. |
+| 17 | Wage run again | same | `created: 0, skipped: 5` |
+| 18 | Pay each artisan (ACC) | 5 payments, own keys | Entries `PAID`. Pending wages ₹0. Replay → `replayed:true`. New key, same entries → `ALREADY_PAID`. |
+| 19 | Deliver (MGR) | — | Order `COMPLETED`. Dashboard: pending wages ₹0, completed orders +1. |
+| 20 | Final integrity | `reconcile`, audit count | Drift 0 for all four materials. An audit row for each transition. Σ wage entries = ₹7,000 = Σ payments. |
+
+**Variant B (partial wage run):** run wages after step 13 → five entries, Meena qty 38, total ₹6,890. After step 15 run again → one new entry for Meena, qty 2, ₹110, key `WE:E-W3:40`. Total ₹7,000, and the re-run adds nothing. Paying Meena's two entries gives ₹2,200.
+
+---
+
+## SECTION 20 — Deployment Architecture
+
+**Provider facts** (from the checks recorded in Part 2 §9.2, December 2026): free Render web services sleep after 15 min without traffic, can take up to about a minute to wake, share 750 instance-hours per month per workspace, have an ephemeral filesystem, and cannot use the private network. Atlas M0 allows 512 MB, 100 ops/sec, and 10 GB transfer in and out per rolling week. *Unverified, so re-check on deploy day:* the free-instance RAM, the static-site bandwidth limits, whether Atlas M0 permits transactions in your region, and the Render Blueprint schema below.
+
+### 20.1 Topology
+
+| Component | Host | Sleeps? |
+|---|---|---|
+| Frontend (Vite build) | Render **Static Site** | No instance to sleep (*assumption:* it is served statically). |
+| Node API | Render **Web Service**, free, native Node runtime | **Yes** (15 min idle) |
+| FastAPI | Render **Web Service**, free, native Python runtime | **Yes** (15 min idle) |
+| Database | MongoDB Atlas M0 | Not slept, but may be deactivated if left idle for long. |
+
+### 20.2 Atlas setup
+
+1. Create a project and an M0 cluster, in the region nearest India that is offered (verify what M0 offers).
+2. Create a database user `erp_app` with a generated password and `readWrite` on the `erp` database.
+3. Network access: `0.0.0.0/0` for the demo (see Section 18).
+4. Copy the connection string, with `retryWrites=true&w=majority`.
+5. From your laptop, run `npm run db:indexes`, `npm run db:probe` and `npm run seed`, because a shell on the free Render plan is not assumed available.
+
+### 20.3 Environment variables
+
+| Service | Variable | Notes |
+|---|---|---|
+| API | `NODE_ENV=production`, `PORT` (set by Render) | |
+| API | `MONGODB_URI` | secret |
+| API | `JWT_SECRET`, `JWT_EXPIRES_IN=8h` | secret |
+| API | `CORS_ORIGINS` | exactly the static-site origin |
+| API | `AI_SERVICE_URL`, `AI_INTERNAL_KEY`, `AI_TIMEOUT_MS=3000` | |
+| API | `USE_TRANSACTIONS=auto`, `LOG_LEVEL=info` | |
+| API (local only) | `SEED_DEFAULT_PASSWORD` | used by the seed script on your laptop |
+| AI | `INTERNAL_API_KEY` (same value as `AI_INTERNAL_KEY`), `PYTHON_VERSION`, `LOG_LEVEL` | secret |
+| Frontend | `VITE_API_URL` | **baked at build time**. Changing it needs a rebuild. |
+
+### 20.4 Render configuration (sketch)
+
+```yaml
+# render.yaml — check against the current Blueprint schema before use
+services:
+  - type: web
+    name: rural-erp-ai
+    runtime: python
+    plan: free
+    rootDir: ai-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars: [{ key: INTERNAL_API_KEY, sync: false }]
+  - type: web
+    name: rural-erp-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars: [{ key: MONGODB_URI, sync: false }, { key: JWT_SECRET, sync: false }, { key: AI_INTERNAL_KEY, sync: false }]
+  - type: web
+    name: rural-erp-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes: [{ type: rewrite, source: /*, destination: /index.html }]
+```
+The rewrite is required so React Router deep links work.
+
+### 20.5 Deployment sequence
+
+1. Atlas ready, then indexes, probe and seed from the laptop.
+2. Deploy `rural-erp-ai`. Open `/health`. Copy its URL.
+3. Deploy `rural-erp-api` with `AI_SERVICE_URL`, the keys and the DB. Check `/api/health`.
+4. Deploy `rural-erp-web` with `VITE_API_URL`. Copy the static URL.
+5. Set `CORS_ORIGINS` on the API to that URL and redeploy the API.
+6. Run `node scripts/smoke.mjs <urls>` (19.6).
+7. Rehearse the full demo on the live URLs, then reset with the seed.
+
+**Do the first skeleton deploy at about hour 3** (health endpoint plus login only), not at hour 18. Deployment surprises then show up early.
+
+### 20.6 Sleep behaviour and the live demonstration
+
+| Situation | Effect | Handling |
+|---|---|---|
+| Node asleep at the first click | A page load may hang for up to about a minute. | The UI shows "Waking the server…". `scripts/warmup.mjs` hits both `/health` endpoints **10 minutes before** and again **just before** the demo. |
+| AI asleep while the API is awake | The first AI call exceeds the 3 s timeout, so the fallback answers and the badge says `node-fallback`. | After login, the manager dashboard fires `GET /api/health?deep=1` once (at most once per 10 min per session), with a 25 s timeout. This wakes the AI during the first minute of the demo, before step 5. The warm-up script does the same. |
+| Free hours | Two services awake 24/7 would use about 1,460 h against the 750 h shared. | **No continuous keep-alive pinger.** Pinging happens only in a time-boxed window around judging (for example 30 minutes), by hand or by the warm-up script. |
+| Atlas deactivated | The first query fails. | Open Atlas the day before. Run `db:probe`. |
+
+### 20.7 HTTPS, health, logs, builds
+
+HTTPS is automatic on `onrender.com` domains. Production builds are `npm run build` (Vite) and `npm ci` with `NODE_ENV=production` (API), with `.nvmrc` and `PYTHON_VERSION` pinned. Logs: the Render log viewer shows the pino JSON lines. Search by request id. Both services have a public, data-free health endpoint.
+
+### 20.8 Recovery
+
+| Failure | Detect | Recover |
+|---|---|---|
+| Frontend blank or 404 on refresh | Browser | Check the rewrite rule. Rebuild. |
+| CORS error on login | Browser console | Fix `CORS_ORIGINS` (exact origin, no trailing slash) and redeploy the API. |
+| API down | Smoke test or health | Manual redeploy or restart. Check logs for env errors. |
+| Atlas unreachable | `/api/health` shows `db:"down"` | Check cluster status and credentials. Resume the cluster if paused. |
+| AI down | `source:"node-fallback"` | No action needed. The ERP is unaffected. Restart it if time allows. |
+| Bad data during rehearsal | Reconcile drift or wrong state | `npm run seed:demo` from the laptop (wipes and reseeds the demo database). |
+| Hosting dead during judging | — | Run the local fallback (Section 25): the three processes on the laptop against Atlas, plus the pre-recorded video as the last resort. |
+
+---
+
+# PART 5 — SECTIONS 21–23
+
+## SECTION 21 — Complete Project Folder Structure
+
+```
+rural-erp/
+├─ AGENTS.md                    # rules for OpenCode (see 23); assumption: OpenCode reads this file
+├─ README.md
+├─ render.yaml
+├─ .gitignore
+├─ docs/
+│  ├─ blueprint/                # part-1.md … part-6.md (paste this report here)
+│  ├─ api-contract.md           # Section 13 verbatim — the only sync point between FE and BE
+│  └─ checklists.md             # Section 28
+├─ contracts/                   # shared golden fixtures, used by Node AND Python tests
+│  ├─ inventory-recommendation.fixture.json
+│  ├─ forecast.fixture.json
+│  └─ wage-cases.fixture.json
+├─ scripts/
+│  ├─ smoke.mjs                 # live-URL smoke tests (Node, so it works on Windows)
+│  └─ warmup.mjs                # hits /health of both services
+├─ backend/
+│  ├─ package.json  .env.example  .nvmrc  vitest.config.js
+│  ├─ src/
+│  │  ├─ server.js              # boot: env → db → listen
+│  │  ├─ app.js                 # middleware pipeline + router mounts
+│  │  ├─ config/                # env.js, db.js (probe), logger.js, constants.js, permissions.js
+│  │  ├─ common/
+│  │  │  ├─ errors/             # AppError.js, errorHandler.js
+│  │  │  ├─ middleware/         # requestId, authenticate, authorize, scopeToSelf, validate, rateLimit, notFound
+│  │  │  ├─ utils/              # roundQty, money, dates (dateKey IST), asyncHandler, sequence, withTransaction, idempotency
+│  │  │  └─ audit/              # audit.service.js, auditLog.model.js
+│  │  ├─ modules/
+│  │  │  ├─ auth/               # auth + users: routes, controller, service, validator, model
+│  │  │  ├─ masterdata/         # customers, products, bom, suppliers (+ explodeBom)
+│  │  │  ├─ inventory/          # rawMaterial + stockMovement models, STOCK_RULES, applyMovement, reconcile, inventory.calc.js
+│  │  │  ├─ orders/             # order model, transitions, plan snapshot, markProgress
+│  │  │  ├─ procurement/        # purchaseOrder, receivePO
+│  │  │  ├─ production/         # batches, assignments, entries, verification
+│  │  │  ├─ workforce/          # artisans, attendance
+│  │  │  ├─ quality/            # inspections, holds
+│  │  │  ├─ wages/              # wageRates, wageEntries, payments, /me endpoints
+│  │  │  ├─ dashboard/  reports/  notifications/
+│  │  │  └─ ai/                 # ai.client.js (timeout, breaker), tools/, router (intents), ai.service.js
+│  │  └─ seed/                  # seed.js, seedDemo.js, data/*.js (Section 24)
+│  └─ tests/
+│     ├─ unit/  api/  db/  e2e/  helpers/ (memory-server, factories, auth tokens)
+├─ ai-service/
+│  ├─ requirements.txt
+│  ├─ app/  (main.py, config.py, security.py, schemas/, routers/, services/)
+│  └─ tests/
+└─ frontend/
+   ├─ package.json  vite.config.js  tailwind.config.js  .env.example
+   └─ src/
+      ├─ main.jsx  App.jsx
+      ├─ app/        # router.jsx, ProtectedRoute.jsx, AppLayout.jsx, navConfig.js
+      ├─ api/        # client.js (axios + interceptors), one file per backend module
+      ├─ auth/       # AuthProvider.jsx, useAuth.js
+      ├─ components/ # ui/ (Button, NumberStepper, ConfirmDialog, Skeleton…), data/ (DataTable, StatusBadge, SourceBadge)
+      ├─ features/   # auth, dashboard, customers, orders, products, inventory, procurement,
+      │                production, artisans, attendance, verification, quality, wages, reports, ai, me
+      │                (each: pages/, components/, hooks/)
+      ├─ i18n/       # index.js, en.json, ta.json
+      ├─ lib/        # format.js (₹, qty), offlineQueue.js (enhancement)
+      └─ tests/
+```
+
+**Module boundaries (enforced by review and an ESLint `no-restricted-imports` rule):**
+
+| Rule | Why |
+|---|---|
+| A module imports another module's `*.service.js` only, never its model (C6). | Keeps ownership single. |
+| `inventory` is the only code that changes `onHand` and `reserved`. | Protects the invariants. |
+| Controllers contain no business logic. | Testability. |
+| The frontend talks only through `src/api/*`. The shapes follow `docs/api-contract.md`. | Prevents API mismatches. |
+| `ai-service` has no knowledge of Mongo, users or roles. | Statelessness. |
+| Constants and enums exist once (`config/constants.js`) and are mirrored in the frontend by a generated `constants.js` copied at build. | One vocabulary. |
+
+---
+
+## SECTION 22 — Complete 24-Hour Hackathon Development Roadmap
+
+**Assumptions.** This plan assumes a team of 3: **A** (backend), **B** (frontend), **C** (AI service, tests, deployment, docs), each driving OpenCode on their own directory. The A-chain is 24.5 builder-hours (C2), which fits in about 16 wall-clock hours across 3 people. **If you are 2 people or solo, apply the cut ladder in 22.4 from the start.** Every block reserves about 30–40 % of its time for tests, review and fixes, because generated code needs verification.
+
+### 22.1 Mandatory vs optional
+
+| Mandatory (A-chain) | Optional (B) | Never |
+|---|---|---|
+| Auth/RBAC, master data, inventory ledger, orders + plan + confirm, PO + receipt, batches + issue, assignments, attendance, entries + verify, quality, wages, payments, dashboard, 3 reports, rule-based recommendation, assistant tools, seed, deployment | Tamil UI, forecast, charts, CSV, QR, notifications, offline queue, audit viewer | Anything in Part 1 §3 non-objectives |
+
+### 22.2 Milestones
+
+**M0 — Foundation (H0–1)**
+- *Objective:* the repo and the three skeletons run.
+- *Tasks:* create the repo and `AGENTS.md`. Paste the blueprint into `docs/blueprint/`. Set up Atlas, `.env.example`, env validation, the `/api/health` route, the FastAPI `/health`, and the Vite shell.
+- *Files:* `backend/src/{server,app,config/*,common/errors/*}`, `ai-service/app/{main,config,security}.py`, `frontend/src/{main,App}.jsx`.
+- *Depends on:* nothing. *Acceptance:* all three start locally. Health returns 200 and the DB is connected. *Tests:* a health API test. *Done:* committed and pushed.
+
+**M1 — Auth, RBAC and first deploy (H1–3)**
+- *Objective:* login works for all roles, on the live URL.
+- *Tasks:* users model, login, `authenticate`, `PERMISSIONS`, audit service, error handler. Frontend: AuthProvider, login, layout, role-based nav. C: first Render deploy of the skeleton (health and login).
+- *Acceptance:* login for the 7 roles. A deactivated user is rejected. The live URL logs in. *Tests:* auth and RBAC-matrix skeleton. *Done:* smoke checks 1–3, 6, 7 pass on the live deployment.
+
+**M2 — Master data (H3–5)**
+- *Objective:* the catalogue exists.
+- *Tasks:* customers, products, BOM versioning, `bom/calculate`, suppliers, raw materials (in `inventory`). Frontend screens for each. Seed v1 (Section 24 master data).
+- *Acceptance:* the BOM calculation for 100 towels returns 31.5 / 1.32 / 2.1 / 100. *Tests:* the BOM unit tests. *Done:* seed runs on Atlas.
+
+**M3 — Inventory ledger and orders (H5–8.5) — highest risk**
+- *Objective:* shortage detection that cannot oversell.
+- *Tasks:* `STOCK_RULES`, `applyMovement`, `reconcile`, `computeMaterialPlan`, the order lifecycle, `check-materials` and `confirm`. Frontend: order form, order detail Materials tab.
+- *Dependencies:* M2. *Acceptance:* E2E steps 1–5 produce the exact numbers. *Tests:* guard, invariant and concurrency tests. *Done:* the DB tests pass in both transaction modes.
+
+**M4 — Procurement (H8.5–10.5)**
+- *Tasks:* PO create/receive, auto-reserve, the AI route with the Node fallback, the PO frontend, the inventory screen with the ledger.
+- *Acceptance:* E2E steps 6–7, including the receipt replay. *Tests:* the receive idempotency tests. *Done:* the order reaches `READY_FOR_PRODUCTION`.
+
+**M5 — Production and workforce (H10.5–13)**
+- *Tasks:* batches, issue materials, assignments, artisans, attendance, entries (with the attendance rule), verification, bulk verify. Frontend: batch detail, attendance, verification queue, **the artisan "My work"**.
+- *Acceptance:* E2E steps 8–12. *Tests:* the production calculations. *Done:* the batch reaches `PENDING_QC`.
+
+**M6 — Quality, wages, payments (H13–15)**
+- *Tasks:* inspections with holds, wage rates, preview, run, payments with the 5 layers, reconcile. Frontend: inspection form, wages, payments, "My wages".
+- *Acceptance:* E2E steps 13–19. *Tests:* the wage, payment idempotency and concurrency tests. *Done:* the money totals equal ₹7,000.
+
+**M7 — Dashboard, assistant, E2E (H15–16)**
+- *Tasks:* the dashboard aggregation, the assistant tools and router, three reports, the E2E script run.
+- *Acceptance:* the full E2E (19.7) passes. **Gate G2 at H16.** *Done:* a green E2E, recorded.
+
+**M8 — AI service and full deployment (H16–19)**
+- *Tasks:* FastAPI recommend (golden fixture parity) and the Node client with breaker and parity guard. Deploy all three services. Run the smoke script and the warm-up.
+- *Acceptance:* smoke checks 1–9 pass. `source:"ai-service"` appears after the warm-up. *Done:* the live demo path works once end to end.
+
+**M9 — Enhancements (H19–21)**, **only if G2 and M8 are green.** Order: Tamil UI for the artisan screens → forecast with its fallback → dashboard charts → CSV → notifications → QR → offline queue. Stop at **H21 (feature freeze)**.
+
+**M10 — Hardening and presentation (H21–24)**
+- H21–22: bug fixes only, the Amazon Q security pass on the final code, the secret scan.
+- H22–23: reset the seed, rehearse the demo 3 times with a timer, record the **backup video**, take screenshots.
+- H23–24: buffer. Final warm-up and a reset 15 minutes before judging.
+
+### 22.3 Time budget
+
+| Block | Hours | Parallel owners |
+|---|---|---|
+| M0–M2 foundation, auth, master data | 0–5 | A backend, B frontend shell and screens, C deploy and fixtures |
+| M3–M6 the core chain | 5–15 | A backend modules, B screens per module, C tests and review |
+| M7 integration and E2E gate | 15–16 | all |
+| M8 AI service and deployment | 16–19 | C leads, A and B fix |
+| M9 enhancements | 19–21 | by priority |
+| M10 freeze, rehearsal, buffer | 21–24 | all |
+
+### 22.4 Slip handling (cut ladder)
+
+| Checkpoint | If behind | Action |
+|---|---|---|
+| H5 | M2 not done | Drop supplier CRUD screens (seed suppliers), drop BOM versioning (single BOM). |
+| H8.5 | M3 not green | **Stop everything else.** M3 is the core. Drop `reconcile` UI and the order Timeline tab. |
+| H10.5 | M4 not done | Drop `PO cancel`. Keep create and receive only. |
+| H13 | M5 not done | Drop bulk verify, drop supervisor entry-on-behalf. |
+| H15 | M6 not done | Drop `payments/:id/reconcile`, "Pay all" (pay one artisan only), keep the layers 1–4 of duplicate prevention. |
+| H16 | G2 failing | Drop in this order: **all enhancements → FastAPI (show Node fallback honestly) → assistant (keep the dashboard) → reports (keep inventory-status) → artisan "My wages" detail.** |
+| Any time | Deployment broken at H19 | Demo locally plus the backup video. Never spend the last 3 hours debugging hosting. |
+
+**Never drop:** the ledger guards, the idempotent payment, the wage determinism, and the end-to-end order → payment chain.
+
+**Solo or 2-person team:** skip M9 entirely, skip the assistant and forecast, keep one report, and use only 4 seeded roles (ADM, MGR, SUP, ACC, plus ART for "My work"). The end-to-end chain is the product.
+
+---
+
+## SECTION 23 — OpenCode, Amazon Q and OdysseusAI Workflow
+
+### 23.1 Division of work
+
+| Tool | Does | Does not |
+|---|---|---|
+| **OpenCode** | Scaffolding, backend and frontend implementation, API integration, writing tests, debugging, deployment files. **The only tool that writes code.** | Review its own work as the final authority. |
+| **Amazon Q** | Independent review of each milestone's diff: security, API/schema consistency (routes vs `docs/api-contract.md`), test gaps, debugging hints. Produces findings. | Edit files in parallel with OpenCode. |
+| **OdysseusAI** (local) | Explaining one file or relationship at a time, reading error logs, drafting docs and the README, checking a module against the blueprint. | Large multi-file edits. Use implementation only if its agent proves reliable on a trial task. |
+| **Claude (chat)** | Architecture questions and decisions. | Be the source of record for code. |
+
+### 23.2 Rules that prevent collisions
+
+1. **One writer per directory at a time.** A owns `backend/`, B owns `frontend/`, C owns `ai-service/`, `scripts/`, `contracts/` and `tests/e2e`.
+2. Branches: `feat/<module>`. Merge to `main` only after the milestone's tests pass.
+3. `docs/api-contract.md` is the sync point. Only A changes it, and B reads it. A change to a route means a change to the contract first.
+4. Amazon Q findings go into a list. OpenCode applies them in a separate "fix" commit. Reviewers never edit.
+5. OdysseusAI output is advice. Paste only what you understand into OpenCode.
+6. Each OpenCode session works on **one module**, reading only the sections it needs (not the whole blueprint), to keep its context small.
+
+```mermaid
+flowchart LR
+  OC[OpenCode builds module] --> T[Run tests]
+  T -->|green| C[Commit]
+  C --> Q[Amazon Q review]
+  Q --> L[Findings list]
+  L --> F[OpenCode fix commit]
+  F --> T
+  OC -. unclear error .-> OD[OdysseusAI explains log or file]
+  OD -.-> OC
+```
+
+### 23.3 Laptop limits (Windows 11, RTX 3050 4 GB, 8 GB RAM)
+
+Rough working budget, to be measured in Task Manager:
+
+| Item | Approx RAM |
+|---|---|
+| Windows + background | 3–3.5 GB |
+| Browser with a few tabs | 1–1.5 GB |
+| VS Code or terminal + OpenCode client | 0.5–0.8 GB |
+| Node API + Vite dev + Python service | 0.6–0.9 GB |
+| `mongodb-memory-server` (tests only) | 0.3–0.5 GB |
+| Local model in OdysseusAI | its model size, and VRAM is 4 GB |
+
+Rules:
+- **No Docker** and no local MongoDB for development. Use Atlas for dev and the in-memory server only for tests.
+- Run **either** the tests **or** the local model, not both. Load the model only for a specific question and unload it afterwards.
+- With 4 GB of VRAM, use small quantized models. Larger ones spill into system RAM and become slow. (*Assumption:* OdysseusAI runs quantized local models. Check which sizes it supports.)
+- Close extra browser tabs before running the E2E. Run Vitest with a single worker.
+- Skip Playwright. The UI E2E is the manual checklist.
+
+### 23.4 OpenCode prompt sequence
+
+Start every session with: *"Read `AGENTS.md` and `docs/blueprint/` section(s) listed below only. Work only in `<dir>`. Follow the folder structure in Section 21. Do not redesign. Report what you created, then stop."*
+
+`AGENTS.md` should state: the stack, the module-boundary rules (Section 21), the locked formulas, the invariants, "money in paise, quantities through `roundQty`", "every stock change goes through `applyMovement`", "do not claim tests pass: run them and show the output", and the branch rules.
+
+| # | Owner | Prompt (task description) | Sections to read | Done when |
+|---|---|---|---|---|
+| P0 | A | Scaffold `backend/` per Section 21: config, env validation (Zod), logger, DB connect with transaction probe, `AppError`, `errorHandler`, `/api/health`. | 11, 15, 21 | `npm run dev` serves health |
+| P1 | C | Scaffold `ai-service/` with `/health` and the key dependency. | 16 | `uvicorn` starts, 401 without key |
+| P2 | B | Scaffold `frontend/`: Vite, Tailwind, Router, Query, i18n, `api/client.js`, `AppLayout`, `ProtectedRoute`. | 14, 21 | the shell renders |
+| P3 | A | Auth module: users model, login, JWT middleware, `PERMISSIONS`, audit service, RBAC test matrix. | 12 (users, auditLogs), 13 (auth), 15, 18 | auth and RBAC tests run |
+| P4 | A | Master data: customers, products, BOM versioning and `calculate`, suppliers. Seed v1. | 12, 13, 24 | BOM calc test equals 31.5 / 1.32 / 2.1 / 100 |
+| P5 | A | **Inventory core:** `rawMaterial`, `stockMovement`, `STOCK_RULES`, `applyMovement` (pipeline update, keys), `reconcile`, `computeMaterialPlan`, plus the golden fixture. Write tests first. | 12.4, 12.5, 17.1, 19.2 | guard, invariant and concurrency tests pass in both modes |
+| P6 | A | Orders: model, transitions, `check-materials`, `confirm`, `cancel`, `deliver`, the stored plan snapshot (C1). | 12 (orders), 13, 15.8 | E2E steps 1–5 |
+| P7 | A | Procurement: PO create and receive (conditional `APPROVED→RECEIVED`), auto-reserve, the AI route with the Node fallback. | 12, 13, 15.8, 16.4 | E2E steps 6–7 |
+| P8 | A | Workforce and production: artisans, attendance, batches, issue, assignments, entries, verify, with the attendance and cap rules. | 12, 13 | E2E steps 8–12 |
+| P9 | A | Quality (holds, counters, order progress) and wages (rates, preview, run with keys, payments with the 5 layers, reconcile, `/me`). | 12.7, 13, 17, 19.2 | wage and payment tests pass |
+| P10 | B | Screens in order of the A-chain: login → orders → inventory → PO → batches → attendance/verification → quality → wages/payments → artisan `/me`. Contract from `docs/api-contract.md` only. One module per session. | 14 | each screen exercises the live API |
+| P11 | C | The E2E test (19.7), `smoke.mjs`, `warmup.mjs`, `render.yaml`, and the deployment. | 19, 20 | the E2E passes locally |
+| P12 | C | FastAPI recommend and the parity fixture. Node `ai.client` with timeout, breaker, parity guard. Dashboard and assistant tools. | 16, 17 | pytest and the fallback tests |
+| P13 | B | Enhancements in priority order (Tamil first). | 14.6, 22 | the freeze at H21 |
+
+### 23.5 Amazon Q prompts (per milestone, on the diff only)
+
+1. *Security:* "Review this diff for auth bypass, missing `authorize` or `authenticate` on routes, NoSQL operator injection, secrets in code, unvalidated input, and sensitive data in logs. List findings with file and line."
+2. *Consistency:* "Compare every route in `backend/src/modules/*/*.routes.js` with `docs/api-contract.md`: method, path, roles, request and response fields. List mismatches only."
+3. *Business rules:* "Check that all changes to `onHand` and `reserved` go through `applyMovement`, and that no module imports another module's model."
+4. *Tests:* "List missing test cases for this module against Section 19."
+
+### 23.6 OdysseusAI tasks
+
+Explain one service file, trace a relationship ("what changes when `receivePO` runs?"), analyse a stack trace or a Render log, draft the README or `docs/`, and sanity-check a module against its blueprint section. Keep prompts to one file or one log at a time to fit the small local context and memory.
+
+---
+
+# PART 6 — SECTIONS 24–28
+
+## SECTION 24 — Realistic Sample Database and Demonstration Data
+
+All names and phone numbers are fictional. The seed script uses symbolic keys and maps them to ObjectIds. Dates are illustrative: the live demo uses the current time, and `seed:demo` generates dates relative to today.
+
+### 24.1 Dataset A — pre-demo seed
+
+**Cluster:** Vellalur Handloom Cluster, Coimbatore, Tamil Nadu, default language `ta`.
+
+**Users** (password = `SEED_DEFAULT_PASSWORD`; roles one each):
+
+| Login | Role | Linked artisan |
+|---|---|---|
+| `admin@erp.demo` | ADMIN | — |
+| `manager@erp.demo` | MANAGER | — |
+| `store@erp.demo` | STOREKEEPER | — |
+| `supervisor@erp.demo` | SUPERVISOR | — |
+| `inspector@erp.demo` | INSPECTOR | — |
+| `accounts@erp.demo` | ACCOUNTANT | — |
+| `9000030001` | ARTISAN | ART-001 Meena |
+
+**Customers**
+
+| No | Name | Type | Phone |
+|---|---|---|---|
+| CUST-001 | Kovai Home Linens | WHOLESALE | 9000010001 |
+| CUST-002 | Green Leaf Residency | INSTITUTION | 9000010002 |
+| CUST-003 | Annai Gift Mart | RETAIL | 9000010003 |
+
+**Products and wage rates**
+
+| SKU | Name | Price | Routing | Piece rates (weaving / dyeing / finishing) |
+|---|---|---|---|---|
+| TWL-001 | Handloom Cotton Towel | ₹260 | WEAVING → DYEING → FINISHING | ₹55 / ₹8 / ₹7 |
+| TWL-002 | Handloom Hand Towel | ₹150 | same | ₹30 / ₹5 / ₹4 |
+
+**Raw materials** (opening stock from Part 2 §7.3)
+
+| Code | Name | Unit | onHand | reserved | Reorder | Pack | Cost |
+|---|---|---|---|---|---|---|---|
+| RM-YARN40 | Cotton yarn 40s | kg | 20 | 5 | 10 | 5 | ₹320 |
+| RM-DYE-RX | Reactive dye | kg | 3 | 0.5 | 2 | 1 | ₹600 |
+| RM-BORD | Border thread | kg | 4 | 1 | 1 | 0.5 | ₹400 |
+| RM-BAG | Packaging bag | pc | 60 | 0 | 20 | 50 | ₹3 |
+
+Each material also gets an opening `ADJUSTMENT` (`OPENING_BALANCE`) and, where reserved > 0, an opening `RESERVE` (`OPENING_COMMITMENT`), so the ledger sums to the counters.
+
+**BOM**
+
+| Product | Material | Qty per unit | Wastage % |
+|---|---|---|---|
+| TWL-001 | RM-YARN40 / RM-DYE-RX / RM-BORD / RM-BAG | 0.30 / 0.012 / 0.020 / 1 | 5 / 10 / 5 / 0 |
+| TWL-002 | RM-YARN40 / RM-DYE-RX / RM-BORD / RM-BAG | 0.18 / 0.008 / 0.012 / 1 | 5 / 10 / 5 / 0 |
+
+**Suppliers**
+
+| No | Name | Supplies | Lead time |
+|---|---|---|---|
+| SUP-001 | Kongu Textile Supplies | all four | 2 days |
+| SUP-002 | Annai Dyes & Chemicals | dye, border thread | 3 days |
+
+**Artisans**
+
+| No | Name (Tamil) | Skill | In the demo batch |
+|---|---|---|---|
+| ART-001 | Meena (மீனா) | WEAVING | yes |
+| ART-002 | Lakshmi (லட்சுமி) | WEAVING | yes |
+| ART-003 | Selvi (செல்வி) | WEAVING | yes |
+| ART-004 | Murugan (முருகன்) | DYEING | yes |
+| ART-005 | Kavitha (கவிதா) | FINISHING | yes |
+| ART-006 | Parvathi (பார்வதி) | WEAVING | no |
+| ART-007 | Rajan (ராஜன்) | DYEING | no |
+| ART-008 | Saraswathi (சரஸ்வதி) | FINISHING | no |
+
+**Order history for the forecast demo:** 12 completed orders, one per week, TWL-001, quantities for the Mondays 2026-09-21 … 2026-12-07: **40, 55, 35, 60, 45, 50, 70, 65, 55, 80, 75, 90** (a compact generator in `seed/data/history.js`).
+
+### 24.2 Dataset B — records created during the demo (expected values)
+
+**Order `ORD-2026-0001`:** customer CUST-001, TWL-001 × 100 @ ₹260, total ₹26,000, ordered 2026-12-10, deadline 2026-12-24.
+
+**Material plan (stored at confirm, C1)**
+
+| Material | Required | Available at check | Shortage | Reserved at confirm | Recommended |
+|---|---|---|---|---|---|
+| RM-YARN40 | 31.5 | 15 | 16.5 | 15 | 30 |
+| RM-DYE-RX | 1.32 | 2.5 | 0 | 1.32 | 1 |
+| RM-BORD | 2.1 | 3 | 0 | 2.1 | 0.5 |
+| RM-BAG | 100 | 60 | 40 | 60 | 100 |
+
+**Purchase order `PO-0001`** (SUP-001, received 2026-12-11): yarn 30 kg × ₹320 = ₹9,600 · dye 1 kg × ₹600 = ₹600 · border 0.5 kg × ₹400 = ₹200 · bags 100 × ₹3 = ₹300 → **₹10,700**.
+
+**Stock after each step (onHand / reserved)**
+
+| Material | Opening | After confirm | After PO receipt + auto-reserve | After issue |
+|---|---|---|---|---|
+| RM-YARN40 | 20 / 5 | 20 / 20 | 50 / 36.5 | 18.5 / 5 |
+| RM-DYE-RX | 3 / 0.5 | 3 / 1.82 | 4 / 1.82 | 2.68 / 0.5 |
+| RM-BORD | 4 / 1 | 4 / 3.1 | 4.5 / 3.1 | 2.4 / 1 |
+| RM-BAG | 60 / 0 | 60 / 60 | 160 / 100 | 60 / 0 |
+
+**Batch `BATCH-0001`:** order line 1, planned 100, supervisor "supervisor@erp.demo", created 2026-12-14.
+
+**Assignments**
+
+| Artisan | Task | Assigned |
+|---|---|---|
+| Meena | WEAVING | 40 |
+| Lakshmi | WEAVING | 30 |
+| Selvi | WEAVING | 30 |
+| Murugan | DYEING | 100 |
+| Kavitha | FINISHING | 100 |
+
+**Attendance** (P present, A absent, H half day)
+
+| Artisan | 2026-12-14 | 2026-12-15 | 2026-12-16 |
+|---|---|---|---|
+| Meena | P | P | P |
+| Lakshmi | P | P | H |
+| Selvi | P | P | P |
+| Murugan | P | P | A |
+| Kavitha | A | P | P |
+
+**Production entries and verification**
+
+| Entry | Artisan | Task | Work date | Qty | Verified | Held (after QI-0001) | Held (after QI-0002) |
+|---|---|---|---|---|---|---|---|
+| E-W1 | Lakshmi | WEAVING | 12-15 | 30 | 30 | 0 | 0 |
+| E-W2 | Selvi | WEAVING | 12-15 | 30 | 30 | 0 | 0 |
+| E-W3 | Meena | WEAVING | 12-16 | 40 | 40 | **2** | 0 |
+| E-D1 | Murugan | DYEING | 12-15 | 100 | 100 | 0 | 0 |
+| E-F1 | Kavitha | FINISHING | 12-16 | 100 | 100 | 0 | 0 |
+
+(Demo quantities compress a week of work into three dates. Every entry falls on a PRESENT or half-day record.)
+
+**Quality inspections**
+
+| No | Type | Inspected | Accepted | Rejected | Rework | Scrap | Defect | Result |
+|---|---|---|---|---|---|---|---|---|
+| QI-0001 | INITIAL (12-17) | 100 | 98 | 2 | 2 | 0 | COLOUR_BLEED × 2, tagged E-W3, REWORK | batch `REWORK`, order accepted 98 |
+| QI-0002 | REINSPECTION (12-18) | 2 | 2 | 0 | 0 | 0 | — | batch `QC_PASSED`, order accepted 100, `READY_FOR_DELIVERY` |
+
+*Note:* Part 2 attributes the colour bleed to weaving entry E-W3 and the scenario is kept for continuity. In a real cluster, attribution is the inspector's judgement and a colour defect would more often be tagged to a dyeing entry.
+
+**Wage entries (generated 2026-12-18 after QI-0002; period 12-14 to 12-18)**
+
+| Wage | Entry | Artisan | Qty | Rate | Amount |
+|---|---|---|---|---|---|
+| WG-0001 | E-W1 | Lakshmi | 30 | ₹55 | ₹1,650 |
+| WG-0002 | E-W2 | Selvi | 30 | ₹55 | ₹1,650 |
+| WG-0003 | E-W3 | Meena | 40 | ₹55 | ₹2,200 |
+| WG-0004 | E-D1 | Murugan | 100 | ₹8 | ₹800 |
+| WG-0005 | E-F1 | Kavitha | 100 | ₹7 | ₹700 |
+| | | | | **Total** | **₹7,000** |
+
+(If the wage run is done between the two inspections, Meena instead gets WG qty 38 = ₹2,090 first, then a second entry qty 2 = ₹110. The total is the same ₹7,000, see Variant B.)
+
+**Payments (2026-12-18, method CASH, one per artisan):** PAY-0001 Meena ₹2,200 · PAY-0002 Lakshmi ₹1,650 · PAY-0003 Selvi ₹1,650 · PAY-0004 Murugan ₹800 · PAY-0005 Kavitha ₹700. Total ₹7,000. Order delivered 2026-12-19, so `COMPLETED`.
+
+**Job economics (for the dashboard story):** revenue ₹26,000. Material cost at standard prices is yarn 31.5 × ₹320 = ₹10,080, dye 1.32 × ₹600 = ₹792, border 2.1 × ₹400 = ₹840 and bags ₹300, which is **₹12,012**. Wages ₹7,000. Remaining margin ₹6,988, before overheads. This is an illustrative calculation and not an accounting module.
+
+---
+
+## SECTION 25 — Complete Hackathon Demonstration Script (6 min 45 s)
+
+**Before going on stage (not counted):** run `warmup.mjs` 10 minutes ahead and again just before. Run `seed:demo`. Open three browser sessions: manager (laptop), artisan "Meena" (phone view), and accountant, already logged in. Keep the backup video ready.
+
+### Steps
+
+**1. Login (0:15)**
+- *Do:* log in as the manager. Switch the language to Tamil and back.
+- *See:* the role-based menu. The deep health ping runs in the background.
+- *Backend:* `LOGIN` audit row. The AI service is woken.
+- *Value:* one system for every role, with Tamil for the cluster.
+
+**2. Dashboard (0:25)**
+- *See:* order counts, low stock 0, pending wages ₹0, attendance, the activity feed.
+- *Backend:* one cached aggregation from real records.
+- *Value:* the whole cluster on one screen, with every number traceable to a record.
+
+**3. Create the order (0:35)**
+- *Do:* New order → CUST-001 → TWL-001 × 100 → deadline.
+- *See:* a live BOM preview (31.5 kg, 1.32 kg, 2.1 kg, 100 bags) and the ₹26,000 total.
+- *Backend:* `orders` DRAFT with product and price snapshots.
+- *Value:* the order immediately becomes a material requirement.
+
+**4. Material shortage detection (0:25)**
+- *Do:* Check materials, then Confirm.
+- *See:* yarn short by 16.5 kg and bags short by 40 in red. The order moves to `AWAITING_MATERIALS`.
+- *Backend:* the plan snapshot is stored. 15 / 1.32 / 2.1 / 60 are reserved. Four `RESERVE` movements.
+- *Value:* the shortage is found before work starts, not in the middle of it.
+
+**5. AI inventory recommendation (0:30)**
+- *Do:* open the recommendation card.
+- *See:* 30 kg yarn, 1 kg dye, 0.5 kg border, 100 bags, a "Rule-based" badge, and the source (`ai-service`).
+- *Backend:* the Python service recomputes the formula. Node verifies the parity.
+- *Value:* honest AI. The formula is deterministic and tied to your real stock and pack sizes, and the system never calls it machine learning.
+
+**6. Procurement and stock receipt (0:40)**
+- *Do:* Create PO from the recommendation (SUP-001, ₹10,700), then as the storekeeper press Receive goods.
+- *See:* stock updated, the ledger rows, and the order jumps to `READY_FOR_PRODUCTION`.
+- *Backend:* `PO APPROVED→RECEIVED`, four `RECEIPT`s, auto-reserve of the shortage, and an audit row.
+- *Value:* receiving stock automatically unblocks the order. The ledger shows exactly why.
+
+**7. Production batch (0:25)**
+- *Do:* Create a batch for 100, then Issue materials.
+- *See:* batch `MATERIAL_ISSUED`. Yarn drops to 18.5 kg and reserved to 5 kg.
+- *Backend:* four `ISSUE` movements. The order becomes `IN_PRODUCTION`.
+- *Value:* materials are traced to the batch that consumed them.
+
+**8. Artisan assignment and attendance (0:35)**
+- *Do:* assign the five artisans their tasks, mark attendance (one absent).
+- *See:* assignment cards with quantities and large P/A/H toggles.
+- *Backend:* 5 assignments, attendance upserts.
+- *Value:* attendance and task data replace the paper register.
+
+**9. Production progress (0:35)**
+- *Do:* on the phone view, Meena opens My work and submits 40 (with an attendance rule shown once). The supervisor bulk-verifies the five entries.
+- *See:* big buttons in Tamil, then the progress bar reaching 100 %. The batch moves to `PENDING_QC`.
+- *Backend:* entries `SUBMITTED→VERIFIED`, batch counters updated, order `QUALITY_CHECK`.
+- *Value:* the artisan reports their own output, and nothing becomes payable until a supervisor verifies it.
+
+**10. Quality inspection (0:45)**
+- *Do:* as the inspector: inspected 100, accepted 98, defect "colour bleed" 2, tagged to E-W3, send to rework. Then re-inspect the 2 units and accept them.
+- *See:* batch `REWORK`, then `QC_PASSED`. Order accepted 98 → 100, then `READY_FOR_DELIVERY`.
+- *Backend:* `QI-0001`, `QI-0002`. E-W3 `heldQty` 2 → 0. Order progress updated.
+- *Value:* defects are recorded by batch and by entry, and the order moves on only when quantities are really accepted.
+
+**11. Artisan wage calculation (0:35)**
+- *Do:* open Wages preview (before the re-inspection, to show Meena's 2 held units: 38 × ₹55 = ₹2,090) *or* after it, then Generate wages.
+- *See:* each line with qty × rate and the ₹7,000 total. A "held for rework" chip appears on Meena's line in the preview.
+- *Backend:* five keyed `wageEntries`. Running again creates none.
+- *Value:* transparent, deterministic wages linked to verified output. Defects are never deducted unless they are attributable.
+
+**12. Payment recording (0:35)**
+- *Do:* pay Meena ₹2,200 (cash). Click again or retry to show it is blocked, then Pay all remaining.
+- *See:* `ALREADY_PAID` on the duplicate attempt, and five payments in the register.
+- *Backend:* `paymentRecords`, entries `PAID`. The unique index and idempotency key prevent duplicates.
+- *Value:* a payment can't be made twice, and every payment is auditable.
+
+**13. Updated dashboard and completed order (0:25)**
+- *Do:* Deliver the order, then open the dashboard and the AI chat: "What is short for ORD-2026-0001?" (or the dashboard summary question).
+- *See:* order `COMPLETED`, pending wages ₹0, the activity feed.
+- *Backend:* `ORDER_DELIVERED`. The assistant answers only from tool results, and its badge reads "Rule-based, data-grounded".
+- *Value:* the whole chain is closed, from the customer order to the artisan payment.
+
+### Fallbacks
+
+| Problem | Response |
+|---|---|
+| **AI service unavailable** | Nothing breaks. Step 5 shows `node-fallback`. Say: "The formula is deterministic; the Python service mirrors it and adds forecasting. The ERP works without it." Skip the forecast panel. This is the honest state and should not be hidden. |
+| Server cold on stage | The "Waking the server…" banner appears. Keep talking about the problem for up to a minute, or switch to the warm local run. |
+| Hosting down | Run the local fallback: the three processes on the laptop against Atlas, over a phone hotspot. If Atlas is also unreachable, play the backup video and answer questions from the screenshots. |
+| Wi-Fi bad | Use the phone hotspot. Keep sessions pre-logged-in. |
+| Data went wrong | `npm run seed:demo` (takes under a minute), then restart the script from step 3. |
+| Running over time | Drop in this order: step 2 detail, the Tamil toggle, the duplicate-payment retry, the assistant question. Never drop steps 4, 6, 10 and 12. |
+
+---
+
+## SECTION 26 — Hackathon Competitiveness
+
+| Criterion | What is strong (supported by the design) | What is weak or unproven | In the demo |
+|---|---|---|---|
+| **Technical innovation** | A single connected event chain with a ledger-based inventory, invariants enforced inside database operations, idempotent wages and payments, and a pure-function business core tested against golden fixtures. | Individual techniques (ledger, idempotency keys) are well known. The innovation is the application to this setting and the rigour, not new algorithms. | Show the ledger and the duplicate-payment block. |
+| **Rural impact** | Targets concrete problems from Part 1 §2.1: shortages found late, disputed wages, double payment, untraced defects. Tamil, large controls and a phone-first artisan view. | No field validation or user trial. Impact claims should be framed as the design intent. Artisans' digital literacy is assumed, not tested. | Artisan phone screen in Tamil. State plainly that no field study was done. |
+| **Integration quality** | Every step writes records the next step reads (Part 1 §1). The same 100-towel numbers appear in the BOM, stock, wages and payments. | Breadth means any broken link is visible. | Run the real chain, not slides. |
+| **AI value** | Honest labelling: a rule-based recommendation, a statistical forecast with an insufficient-data fallback, and a tool-grounded assistant. Safe degradation when the AI is off. | **No trained model.** Judges who expect machine learning may rate the AI modestly. The forecast is simple smoothing and lags trends (17.2). | Lead with correctness and honesty rather than hype. |
+| **Usability** | Role-based menus, few fields per form, icon-plus-text status, confirmation dialogs. | Tamil strings are drafts, with no native review. No usability test. Offline support is an enhancement and may not ship. | Switch the language live. |
+| **Feasibility** | Free-tier stack, no paid APIs, a realistic scope, a documented cut ladder. | Free-tier cold starts (up to about a minute) affect the live experience. Hosting limits are partly unverified. The 24.5-hour effort needs a team of about 3. | Warm up, and keep the fallback ready. |
+| **Scalability (future)** | A modular monolith with leaf modules, a stateless AI service, and a `clusterId` field leave a path to multiple clusters and to splitting services later. | **Not** designed or tested for scale. One Atlas free cluster at 100 ops/sec is a prototype limit. Say "possible future path" only. | Mention it as future scope in one sentence. |
+| **Demonstration strength** | One clear story, a 6:45 script, visible calculations and a deliberate quality defect that shows the wage rule. | A long chain has many failure points. | Rehearse three times and carry the backup video. |
+
+**Strongest differentiators:** (1) the whole chain, from order to payment, in one working flow; (2) trustworthy money and stock logic you can show (the ledger, no oversell, no duplicate payment); (3) fair wage rules for defects, with attribution; (4) honest AI that works without the AI service; (5) Tamil and artisan-first mobile screens.
+
+**Likely judging weaknesses:** no real ML; no field validation or real data; the AI service may be cold or off; feature breadth over depth in some screens; the free-tier hosting risk; unproven offline support. Prepare one answer for each, using the same plain language as this table.
+
+---
+
+## SECTION 27 — Risk Management and Future Scope
+
+### 27.1 Risks
+
+| Risk | Likelihood | Impact | Prevention | Recovery |
+|---|---|---|---|---|
+| Development delays | High | High | The cut ladder (22.4), gates G1 and G2, a feature freeze at H21 | Drop by the ladder. Demo the working subset. |
+| Generated code errors | High | Medium–High | Tests first for M3, small per-module prompts, Amazon Q review, one writer per directory | Revert the module branch. Re-prompt with the failing test output. |
+| API mismatches | High | High | `docs/api-contract.md` as the single contract, Q consistency review, Zod `.strict()` | Fix the contract first, then both sides. Add a contract test. |
+| Database consistency issues | Medium | High | Guarded conditional updates, keyed movements, reconcile, concurrency tests in both transaction modes | Run reconcile. Reseed the demo database. |
+| Inventory errors | Medium | High | One `applyMovement`, golden fixtures, float rounding, ledger-based checks | Compare the ledger to the counters. Correct by `ADJUSTMENT` with a reason. |
+| Wage calculation errors | Medium | High | Pure deterministic function, a fixture, keyed slices, a preview before the run | Void-free design: correct by the next period's `ADJUSTMENT` (future). For the demo, reseed. |
+| Duplicate or lost payment | Low–Medium | High | Five layers (12.7), reconcile | `payments/:id/reconcile`. Inspect the audit trail. |
+| Authentication problems | Medium | High | The RBAC matrix test, early deploy of login (M1), `JWT_SECRET` set before the first deploy | Check env variables, CORS and token expiry. Re-seed the users. |
+| AI service failure | High (cold starts) | Low | The Node fallback, the 3 s timeout, the breaker, the deep health wake-up | Say so honestly in the demo. Continue. |
+| Free-tier hosting limits | High | Medium–High | No keep-alive pinger, the warm-up script, a local fallback, a backup video | Switch to the local run. |
+| Network issues | Medium | High | Phone hotspot, pre-logged-in sessions, TanStack Query retry, small payloads | Local run, offline video. |
+| Deployment failures | Medium | High | An early skeleton deploy at H3, the smoke script, pinned versions, `render.yaml` checked against the docs | Redeploy from the last green commit. Do not debug hosting after H21. |
+| Transactions unsupported on the free DB | Medium | Medium | The probe and the guarded fallback, tested in both modes | Run with `USE_TRANSACTIONS=off`. |
+| Atlas limits (100 ops/s, idle deactivation) | Medium | Medium | The cached dashboard, `insertMany`, a check the day before | Resume the cluster. Throttle the seed. |
+
+### 27.2 Future scope (not part of the MVP)
+
+| Category | Items |
+|---|---|
+| **Near term (after the hackathon)** | Refresh tokens and forced first-login password change; partial PO receipts; supplier lead-time use in reorder levels; wage advances and deductions; payment voids and corrections with audit; attendance-based daily wages; offline queue hardening and a full PWA; CSV for all reports and the remaining 4 reports; Tamil questions for the assistant. |
+| **Product** | UPI/payment gateway integration; SMS or WhatsApp notifications; multi-cluster tenancy; GST invoicing and basic accounting; customer portal; QR-based dispatch tracking; voice input for low-literacy users. |
+| **AI** | Seasonal forecasting once enough history exists; supplier price forecasting; anomaly detection on stock and wages; **image-based defect detection** (needs a labelled dataset and validation); an optional LLM phrasing layer for the assistant (B7) behind a feature flag. |
+| **Platform** | A paid hosting tier without cold starts; MongoDB paid tier and backups; monitoring and alerting; CI/CD; a security review before any real deployment; a field pilot with the artisans' feedback. |
+
+---
+
+## SECTION 28 — Final Technical Recommendations and Implementation Checklist
+
+### 28.1 Final architecture decisions
+
+| Area | Decision |
+|---|---|
+| Shape | One Node/Express modular monolith (system of record) plus an optional, stateless FastAPI service with no database. |
+| Data | MongoDB Atlas free. 22 collections. Integer paise. Quantities rounded to 3 decimals. Ledger as the source of truth. |
+| Consistency | Guarded conditional updates, deterministic idempotency keys and a drift check, with transactions used when the probe confirms support. |
+| Wages and payments | Slice-based keyed wage entries, `PENDING→PAID`, a unique multikey index on `wageEntryIds`, forward-recovery. |
+| AI | Rule-based recommendation (MVP), a statistical forecast with a fallback (enhancement), a tool-grounded assistant (MVP). No claim of machine learning. |
+| Hosting | Render static site, two Render free web services, Atlas M0. No keep-alive pinging. Local fallback and a backup video. |
+| Corrections | C1–C7 (top of Part 3) apply to the whole project. |
+
+### 28.2 Checklists
+
+**Essential MVP**
+- [ ] Login for all roles, with RBAC.
+- [ ] Order → BOM → shortage → recommendation → PO → receipt → batch → assignment → attendance → entry → verification → inspection → wages → payment → delivery, end to end with the exact numbers.
+- [ ] Ledger invariants hold. Duplicate payment is impossible.
+- [ ] Deployed and smoke-tested. Demo rehearsed. Backup video recorded.
+
+**Backend**
+- [ ] Env validation, health with the DB and the transaction probe.
+- [ ] Central `PERMISSIONS`, `authenticate`, `scopeToSelf`.
+- [ ] Zod `.strict()` on every endpoint.
+- [ ] `applyMovement`, `STOCK_RULES`, `reconcile`.
+- [ ] Order transitions whitelist. Plan snapshot stored at confirm (C1).
+- [ ] PO receive: conditional state change, keyed receipts, auto-reserve.
+- [ ] Attendance rule, caps, verify and bulk verify.
+- [ ] Inspection invariants, holds, order progress.
+- [ ] Wage preview and run with keys. Payment with the 5 layers and reconcile.
+- [ ] Audit rows for every transition. Rate limits, helmet, CORS allowlist.
+
+**Frontend**
+- [ ] Login, layout, role nav, `ProtectedRoute`, waking banner.
+- [ ] Orders with the Materials tab and the source badge.
+- [ ] Inventory with ledger, PO and receive, batches, attendance, verification, quality, wages, payments.
+- [ ] Artisan "My work" and "My wages" on a 360 px screen.
+- [ ] i18n keys everywhere. Tamil for the artisan screens first.
+- [ ] Error toasts mapped from error codes. Idempotency keys created per form.
+
+**Database**
+- [ ] All indexes built by `db:indexes`, including the unique multikey payment index.
+- [ ] Opening-balance and opening-commitment movements in the seed.
+- [ ] Reconcile reports zero drift after the E2E.
+- [ ] Atlas user with least privilege. Cluster confirmed running the day before.
+
+**AI integration**
+- [ ] The golden fixture passes in Node and Python.
+- [ ] 3 s timeout, one retry, a 3-failure breaker, the parity guard.
+- [ ] `source` and `isMachineLearning` fields shown or returned.
+- [ ] Forecast returns `INSUFFICIENT_DATA` correctly (enhancement).
+- [ ] The assistant answers only from tool results and respects the role filter.
+
+**Testing**
+- [ ] The Section 19.2 calculation tables are implemented and executed.
+- [ ] The RBAC matrix and artisan scoping tests.
+- [ ] Concurrency tests (reserve, payment) in both transaction modes.
+- [ ] The E2E and Variant B executed, with output kept.
+- [ ] `smoke.mjs` executed against the live URLs.
+
+**Deployment**
+- [ ] The sequence in 20.5 followed. The skeleton deployed early.
+- [ ] `CORS_ORIGINS` exact. `VITE_API_URL` set before the build.
+- [ ] The warm-up script tested. No continuous pinger.
+- [ ] The local fallback verified. The seed reset command verified.
+
+**Demonstration**
+- [ ] `seed:demo` ready. Three sessions pre-logged-in.
+- [ ] Warm-up run 10 minutes before and just before.
+- [ ] The script timed at or under 6:45 on three rehearsals.
+- [ ] Backup video and screenshots ready. Answers for each weakness in Section 26.
+
+### 28.3 Implementation order for OpenCode
+
+1. Scaffold the three apps and `AGENTS.md` (P0–P2). Skeleton deploy.
+2. Auth, RBAC, audit, error handling (P3).
+3. Master data and seed v1 (P4).
+4. **Inventory core with tests first** (P5).
+5. Orders: check, confirm, cancel, deliver (P6).
+6. Procurement: PO and receipt, the AI route with the Node fallback (P7).
+7. Workforce and production, through verification (P8).
+8. Quality, then wages, then payments (P9).
+9. Dashboard, the three reports, the assistant tools, the E2E gate G2 (P11, P12).
+10. Frontend screens in the same order, one module per session, against the contract (P10).
+11. FastAPI service, parity fixture, the full three-service deployment, smoke tests.
+12. Enhancements in order: Tamil, forecast, charts, CSV, notifications, QR, offline queue (P13). Feature freeze at H21.
+13. Security pass with Amazon Q, rehearsals, backup video, final warm-up and reset.

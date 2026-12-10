@@ -1,0 +1,244 @@
+# RURAL MANUFACTURING ERP: Technical Blueprint
+
+**Part 1 of 6: Sections 1–6** (Sections 7–28 follow in Parts 2–6. Reply "continue" for each next part.)
+
+Part 1 fixes the decisions everything else depends on: scope, roles, requirements, workflow, and the MVP boundary. I have made the major architectural choices here instead of leaving options open, so OpenCode doesn't have to redesign anything.
+
+---
+
+## 1. Executive Summary
+
+**Product.** Rural Manufacturing ERP is a web platform that connects the whole manufacturing lifecycle of a village artisan cluster (a handloom or textile cluster of 30–50 artisans): customer order → material check against the bill of materials (BOM) → procurement → production batches → artisan work and attendance → quality inspection → piece-rate wages → payment → order completion.
+
+**Core idea.** Most small ERPs are seven CRUD screens. This one is built around **one event chain**. Each step *writes the records the next step reads*:
+
+| Step | Writes | Next step reads it to… |
+|---|---|---|
+| Order confirmed | Order lines | Explode BOM, compute material need |
+| Material need computed | Reservations, shortage list | Recommend and create purchase orders |
+| PO received | Stock movements (`RECEIPT`) | Release the order to production |
+| Batch created | Batch, material issue movements | Assign tasks |
+| Artisan logs output | Production entries (`PENDING`) | Supervisor verification |
+| Verified output + inspection | Accepted/rejected quantities | Wage eligibility, order fulfilment |
+| Wage run | Wage entries linked to production entries | Payment |
+| Payment | Payment record, wage entries → `PAID` | Dashboard, artisan statement |
+
+**Architecture decision.** One **Node.js/Express modular monolith** owns all business rules, the database, and authentication. A separate **Python FastAPI service** does only analytics: forecasting, an inventory recommendation calculation, and data summarisation for the assistant. If FastAPI is down, the ERP keeps working, because the critical calculations (inventory shortage, wages) also exist as deterministic Node code.
+
+**Honest AI positioning.**
+- Inventory recommendation is **deterministic formula logic**, not machine learning. It is labelled "Rule-based recommendation".
+- Demand forecasting uses **statistical methods** (moving average, seasonal naive, optionally Holt-Winters). It is gated on data volume, with an explicit "insufficient history" fallback.
+- The insights assistant is a **tool-calling layer over real queries**. It can only report values returned by backend endpoints.
+- OpenCV defect detection is **future scope**, because there is no labelled dataset or validation time in 24 hours.
+
+**Hackathon strategy.** Build the happy path end to end first (Milestones M0–M7). Add Tamil UI, offline attendance queue, and QR batch labels only after the chain works. Everything else is future scope.
+
+---
+
+## 2. Problem Definition
+
+### 2.1 Current state in a village cluster
+- Orders are taken verbally or on WhatsApp and written in a notebook.
+- Raw material stock (yarn, dye, zari, packaging) is tracked in a store register. It is often wrong, and nobody checks it against an incoming order.
+- Shortages are discovered *after* production has started, which delays delivery.
+- Attendance and piece counts are in paper registers. Artisans cannot verify their own earnings, so disputes are common.
+- Quality rejections are remembered but not recorded, so no one can tell which batch or artisan had a problem.
+- Wages are computed by hand at week end, with a real risk of arithmetic errors and double payment.
+
+### 2.2 Problem statement
+Digitise and **connect** order management, procurement, inventory, production, quality, attendance and wages in a system usable by non-technical users on low-end phones and weak networks.
+
+### 2.3 Constraints that shape the design
+| Constraint | Design consequence |
+|---|---|
+| 24-hour build | Modular monolith, no microservices beyond one Python service, no exotic infra |
+| Rural connectivity | Small payloads, pagination, an offline queue for attendance and production entries |
+| Low digital literacy | Large buttons, few fields per form, Tamil labels, icon-plus-text status chips |
+| Money involved (wages) | Deterministic calculations, immutable payment records, idempotency |
+| Live demo | A fallback path must exist if AI or hosting misbehaves |
+
+---
+
+## 3. Project Objectives
+
+**Primary objectives (measurable by demo).**
+1. Create an order for 100 textile items and see the system compute material need from the BOM and list shortages in under 5 seconds of user interaction.
+2. Convert a shortage into a purchase order, receive stock, and see inventory update through stock movements.
+3. Create a production batch, assign artisans, record attendance and output, and see order progress update.
+4. Inspect a batch and see accepted and rejected quantities change order fulfilment and wage eligibility.
+5. Generate wages with a transparent breakdown, pay them once, and show that a repeat payment is blocked.
+6. Show a dashboard whose every number is derived from database records.
+
+**Secondary objectives.**
+- Tamil language toggle for artisan-facing screens.
+- Offline-tolerant attendance and output entry.
+- QR code per batch for tracking.
+
+**Non-objectives (explicitly not attempted).** Accounting ledger/GST invoicing, payroll compliance (PF/ESI), payment gateway integration, multi-cluster tenancy beyond a `clusterId` field, image-based quality inspection.
+
+---
+
+## 4. Target Users and User Roles
+
+### 4.1 Personas
+| Role | Typical person | Main device | Main tasks |
+|---|---|---|---|
+| Cluster Administrator | Cluster owner/IT volunteer | Laptop | Create users, configure rates, view everything |
+| Cluster Manager | Cluster head | Laptop/tablet | Customers, orders, procurement approval, batch creation, dashboard |
+| Storekeeper | Store in-charge | Phone/tablet | Receive materials, issue materials, stock adjustments |
+| Production Supervisor | Weaving master | Phone/tablet | Assign tasks, mark attendance, verify output |
+| Quality Inspector | Senior artisan/QC person | Phone/tablet | Inspect batches, record defects |
+| Accountant | Cluster accountant | Laptop | Wage runs, payments, reports |
+| Artisan | Weaver, dyer, tailor | Basic Android phone | View own tasks, log output, see own wage statement |
+
+### 4.2 Role-permission matrix
+Legend: **C** create, **R** read, **U** update, **A** approve/transition, **—** none, **own** only own records.
+
+| Resource | Admin | Manager | Store | Supervisor | Inspector | Accountant | Artisan |
+|---|---|---|---|---|---|---|---|
+| Users / roles | CRUD | R | — | — | — | — | — |
+| Customers | CRUD | CRU | — | R | — | R | — |
+| Products & BOM | CRUD | CRUD | R | R | R | R | — |
+| Orders | CRUD | CRUA | R | R | R | R | — |
+| Suppliers | CRUD | CRU | CRU | — | — | R | — |
+| Raw materials | CRUD | CRU | CRU | R | — | R | — |
+| Purchase orders | CRUD | CRUA | CR (receive) | — | — | R | — |
+| Stock movements | R | R | CR | R | — | R | — |
+| Production batches | CRUD | CRUA | R | CRU | R | R | R (own) |
+| Work assignments | CRUD | CRU | — | CRU | — | R | R (own) |
+| Attendance | R | R | — | CRU | — | R | R (own) |
+| Production entries | R | R | — | CRUA (verify) | R | R | C, R (own) |
+| Quality inspections | R | R | — | R | CRU | R | — |
+| Wage rates | CRUD | R | — | R | — | CRU | R |
+| Wage entries / runs | R | R | — | R | — | CRUA | R (own) |
+| Payments | R | R | — | — | — | CRU | R (own) |
+| Reports | R all | R all | inventory | production | quality | finance + wages | — |
+| AI insights | R | R | inventory | production | quality | wages | — |
+| Audit logs | R | — | — | — | — | — | — |
+
+**Rule:** the Artisan can never see other artisans' wages. Every Artisan-facing endpoint filters by `req.user.artisanId`, not by a client-supplied ID.
+
+---
+
+## 5. Functional Requirements
+
+Priority tags: **[MVP]** must exist within 24 hours; **[ENH]** after MVP works; **[FUT]** not attempted.
+
+### FR-1 Authentication and role management
+- [MVP] Admin-created accounts only (no public registration). Login with phone number or email plus password.
+- [MVP] bcrypt password hashing. JWT access token (15 min–8 h; for the demo use 8 h) in the `Authorization: Bearer` header.
+- [MVP] Role middleware on every route, plus account status (`ACTIVE`/`INACTIVE`). A deactivated user is rejected on the next request, because the auth middleware re-reads the user's status.
+- [MVP] Logout is client-side token discard.
+- [ENH] Refresh tokens, forced password change on first login.
+- [FUT] OTP login, 2FA.
+
+### FR-2 Dashboard
+- [MVP] Cards: total, pending and completed orders; active batches; low-stock count; production completion %; defective units; today's attendance; pending wages ₹; recent activity feed (from `auditLogs`).
+- [ENH] Charts: production vs. plan, stock levels, defects by category.
+
+### FR-3 Customers and orders
+- [MVP] Customer CRUD, product catalog with prices, multi-line orders, delivery deadline, status lifecycle, cancellation (with reason), order history.
+- [MVP] "Check materials" action on an order that triggers BOM explosion and shortage detection.
+
+### FR-4 Procurement and inventory
+- [MVP] Raw material catalog with units and reorder thresholds, suppliers, purchase orders with receive flow, an append-only stock movement ledger, `onHand` and `reserved` stock, and low-stock flags.
+- [ENH] Supplier lead-time tracking, partial receipts with multiple GRNs (goods received notes).
+
+### FR-5 Products and BOM
+- [MVP] Products with category and spec. BOM lines hold material, quantity per unit, unit, and wastage %. Estimated cost is calculated from material prices.
+
+### FR-6 Production
+- [MVP] Batches linked to an order line, with material issue, task assignment, status, and progress derived from verified production entries.
+
+### FR-7 Artisans and workforce
+- [MVP] Artisan profile (skills, phone), daily attendance, production entries per artisan per task, and supervisor verification.
+
+### FR-8 Quality
+- [MVP] Batch-level inspections with accepted/rejected counts, defect categories, rework flag. Quality results update the order's fulfilled quantity.
+
+### FR-9 Wages and payments
+- [MVP] Piece-rate configuration per product task, wage entry generation from **verified and accepted** output, payment records with a reference, and idempotent payment.
+- [ENH] Attendance-based daily wages, advances and deductions.
+
+### FR-10 Reports and notifications
+- [MVP] Seven reports as filtered tables with CSV export. In-app notifications: low stock, delayed order, pending wages.
+- [ENH] SMS/WhatsApp notifications. [FUT] Scheduled email digests.
+
+### FR-11 AI
+- [MVP] Smart inventory recommendation (rule-based). Insights assistant on a fixed set of tools (see Section 17, in a later part).
+- [ENH] Demand forecasting with a fallback. [FUT] OpenCV quality inspection.
+
+### FR-12 Rural features
+- [MVP] Mobile-responsive artisan view, simple forms, Tamil/English toggle for key screens, QR code on batch detail.
+- [ENH] Offline queue for attendance/output with idempotency keys.
+- [FUT] Full offline-first PWA with conflict resolution UI, voice input.
+
+---
+
+## 6. Non-Functional Requirements
+
+| Category | Requirement | How it is met |
+|---|---|---|
+| Performance | List endpoints respond < 1 s for ≤ 5,000 records | Indexes, pagination (default 20, max 100) |
+| Low bandwidth | Typical API payload < 50 KB, JS bundle < ~300 KB gzip for the artisan route | Route-level code splitting, no heavy UI kit, minimal chart lib only on dashboard |
+| Reliability | ERP works without the AI service | Node fallbacks, 3-second timeout on FastAPI calls, circuit-breaker flag |
+| Data integrity | No negative stock, no duplicate payment, no double stock receipt | Server-side checks, unique indexes, idempotency keys, transactions where available |
+| Auditability | Who did what, when, to which record | `auditLogs` on every state transition, append-only `stockMovements` |
+| Security | OWASP basics | Helmet, validation, rate limiting, RBAC, no secrets in repo |
+| Usability | A new user completes a task in < 3 minutes with no training | Simple forms, icon plus label, Tamil toggle |
+| Accessibility | Readable on small cheap screens | Min 16 px font, high contrast, large tap targets (≥ 44 px) |
+| Maintainability | Another agent can extend it | Fixed folder structure, service layer, documented API contract |
+| Portability | Runs locally with `docker compose` or three terminals | Env-based config |
+| Language | English plus Tamil | i18n JSON files, key-based strings from day one |
+
+**Stated limitation.** Offline support in v1 is limited to *queued writes for attendance and production entries*. There is no offline reading of fresh server data beyond cached lists, and no multi-device conflict UI.
+
+---
+
+## 7. Complete Manufacturing Workflow
+
+*(Section 7 is next in Part 2; below is the locked 15-step flow and lifecycle that all later sections must follow.)*
+
+**Locked order lifecycle (status transitions):**
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> CONFIRMED: manager confirms
+    DRAFT --> CANCELLED
+    CONFIRMED --> AWAITING_MATERIALS: shortage found
+    CONFIRMED --> READY_FOR_PRODUCTION: all materials reserved
+    AWAITING_MATERIALS --> READY_FOR_PRODUCTION: PO received, reservation succeeds
+    READY_FOR_PRODUCTION --> IN_PRODUCTION: first batch started
+    IN_PRODUCTION --> QUALITY_CHECK: batch output complete
+    QUALITY_CHECK --> IN_PRODUCTION: rework or shortfall remains
+    QUALITY_CHECK --> READY_FOR_DELIVERY: accepted qty ≥ ordered qty
+    READY_FOR_DELIVERY --> COMPLETED: delivered
+    CONFIRMED --> CANCELLED
+    AWAITING_MATERIALS --> CANCELLED
+    READY_FOR_PRODUCTION --> CANCELLED
+```
+
+Cancellation after `IN_PRODUCTION` is blocked in the MVP. Releasing reserved stock on cancel creates `RESERVATION_RELEASE` movements.
+
+---
+
+## 8. Feature Prioritization (preview)
+
+| Tier | Contents |
+|---|---|
+| **A. MVP (≤ 24 h)** | Auth + RBAC, customers, products + BOM, orders with material check, materials/suppliers/POs/stock ledger, batches, assignments, attendance, production entries with verification, quality inspection, piece-rate wages, payments with idempotency, dashboard, 3 core reports, rule-based inventory recommendation, insights assistant (fixed tools), deployment, seed data |
+| **B. Enhancements** | Tamil UI, offline queue, QR labels, demand forecasting with fallback, CSV export for all reports, charts, notifications, refresh tokens, partial receipts |
+| **C. Future** | OpenCV defect detection, full offline PWA with conflict UI, SMS/WhatsApp, payment gateway/UPI, multi-cluster tenancy, advances/deductions, GST invoicing, voice input |
+
+*(Full tables, with effort estimates per feature, appear in Section 8 of Part 2.)*
+
+---
+
+**Part 1 ends here.** It covers the report's Sections 1–6 and the locked lifecycle, with Section 7's workflow and Section 8's prioritization previewed.
+
+**Next, Part 2** will cover: Section 7 (full workflow with stock arithmetic), Section 8 (full prioritization), Section 9 (stack and justification, TypeScript vs. JavaScript decision), Section 10 (high-level architecture with Mermaid), and Section 11 (component architecture).
+
+For Section 20 (deployment), I'll check the current free-tier limits and sleep behaviour of the hosting providers against their official docs and cite them. Those limits change often, so I won't state them from memory.
+
+Reply **"continue"** when you're ready.

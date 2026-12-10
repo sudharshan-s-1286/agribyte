@@ -1,0 +1,301 @@
+AGRIBYTE — M4 + M5 COMPLETION REPORT
+Rural Manufacturing ERP | Procurement + AI Recommendation (M4) -> Production + Workforce (M5)
+Repository: D:\COLLEGE\New folder\agribyte
+Report generated after executing every check listed below. No commit, push, deployment,
+cloud-resource creation, Atlas network-list change, or secret disclosure occurred.
+
+==================================================
+1. M4 IMPLEMENTATION SUMMARY
+==================================================
+
+M4 (Procurement + Rule-Based AI Inventory Recommendation + Read-Only Inventory Overview) is
+implemented and verified end-to-end across backend, FastAPI AI service, and frontend:
+- Purchase Orders: create (`APPROVED` on creation with supplier/material snapshots, integer paise
+  totals, no stock changes on creation, optional linked order), list, detail, cancel (`APPROVED`
+  only with mandatory reason), and full goods receipt (`POST /api/purchase-orders/:id/receive`).
+- Goods Receipt & Idempotency: requires `Idempotency-Key` (UUID), performs conditional
+  `APPROVED -> RECEIVED` transition (one concurrent winner), writes `RECEIPT` ledger entries
+  exclusively through `inventory.service.applyMovement`, records `supplierInvoiceNo` / `note` /
+  `receivedAt`, writes audit logs, and supports both `transactionsSupported=true` and safe
+  idempotent fallback (`USE_TRANSACTIONS=off`).
+- Auto-Reservation on Receipt: when linked to an `AWAITING_MATERIALS` order, receipt identifies
+  outstanding shortages on `order.materialPlan`, reserves only the outstanding amounts via
+  `applyMovement`, preserves the original pre-reservation plan snapshot, and advances the order
+  to `READY_FOR_PRODUCTION` only when all material requirements are reserved.
+- AI Inventory Recommendation: `POST /api/ai/inventory-recommendation` calls FastAPI
+  `/v1/inventory/recommend` with 3 s timeout, 1 network retry, circuit breaker (opens for 60 s
+  after 3 consecutive failures), deterministic Node fallback (`source: "node-fallback"`), and
+  numeric parity guard (`parityMismatch: true` returns Node values). Honest rule-based label:
+  `method: "RULE_BASED"`, `isMachineLearning: false`.
+- Frontend M4: `PurchaseOrdersPage` (with order `materialPlan` prefill + material `unitCostPaise`
+  default), `PurchaseOrderDetailPage` (with `supplierInvoiceNo` and `note` inputs in receipt
+  dialog, linked order link, and cancel form), `InventoryOverviewPage` (read-only stock +
+  append-only ledger viewer), `MaterialsPage` (mounted at `/materials`), and `AiRecommendationPanel`
+  integrated on `OrderDetailPage`.
+
+==================================================
+2. M5 IMPLEMENTATION SUMMARY
+==================================================
+
+M5 (Production Batches, Material Issue, Artisan Roster, Assignments, Attendance, Production Entries,
+Verification, and Artisan Self-Service) is implemented and verified end-to-end:
+- Production Batches: `BATCH-0001` sequence generation, creation from `READY_FOR_PRODUCTION` or
+  `IN_PRODUCTION` orders with `plannedQty <= remaining line qty`, list, detail, and status
+  transitions (`PLANNED -> MATERIAL_ISSUED -> IN_PROGRESS -> PENDING_QC`).
+- Material Issue: `POST /api/batches/:id/issue-materials` requires `Idempotency-Key` (UUID),
+  issues BOM materials for `plannedQty` via `inventory.service.applyMovement` (`ISSUE`), consumes
+  the order's reservation, prevents duplicate issue, supports transaction and fallback modes,
+  moves batch to `MATERIAL_ISSUED`, and moves order to `IN_PRODUCTION`.
+- Artisans: CRUD (`GET/POST /api/artisans`, `GET/PATCH /api/artisans/:id`) with phone validation,
+  skills, payment preference, and optional ADMIN-only login creation without exposing hashes.
+- Work Assignments: `POST/GET /api/batches/:id/assignments` validates skill match against product
+  routing and Section 12.2 assignment caps; first valid assignment moves batch to `IN_PROGRESS`.
+- Attendance: `POST /api/attendance/bulk` (SUPERVISOR only) and `GET /api/attendance` upsert by
+  `(artisanId, dateKey)`, reject future dates, and record actor.
+- Production Entries & Verification: `POST /api/production-entries` (ARTISAN self-scoped from
+  token; SUPERVISOR on behalf), requires attendance (`NO_ATTENDANCE` 409 when missing), enforces
+  cumulative output <= `assignedQty`, supports `POST /api/production-entries/:id/verify`,
+  `POST /api/production-entries/verify-bulk` (partial success reported per entry), and
+  `POST /api/production-entries/:id/reject` (reason required; resubmission supported).
+- Batch Completion: progress is based strictly on verified output; when all routing tasks reach
+  `plannedQty`, batch moves to `PENDING_QC` and order moves to `QUALITY_CHECK`.
+- Frontend M5: `BatchesPage`, `BatchDetailPage` (issue materials, assignments, attendance modal,
+  individual verify, bulk verify, reject with reason, supervisor on-behalf entry submission,
+  task progress bars, no wage amounts), `ArtisansPage`, `AttendancePage`, and `MyWorkPage`
+  (mounted at `/my-work` and `/my-attendance`).
+
+==================================================
+3. FILES CREATED
+==================================================
+
+Backend (already present at continuation start, verified):
+- backend/src/modules/procurement/{purchaseOrder.model.js,purchaseOrders.validator.js,purchaseOrders.service.js,purchaseOrders.controller.js,purchaseOrders.routes.js}
+- backend/src/modules/ai/{ai.client.js,ai.service.js,ai.controller.js,ai.validator.js,ai.routes.js}
+- backend/src/modules/artisans/{artisan.model.js,artisans.validator.js,artisans.service.js,artisans.controller.js,artisans.routes.js}
+- backend/src/modules/production/{productionBatch.model.js,workAssignment.model.js,productionEntry.model.js,batches.validator.js,batches.service.js,batches.controller.js,batches.routes.js,productionEntries.validator.js,productionEntries.service.js,productionEntries.controller.js,productionEntries.routes.js}
+- backend/src/modules/workforce/{attendanceRecord.model.js,attendance.validator.js,attendance.service.js,attendance.controller.js,attendance.routes.js}
+- backend/src/modules/me/{me.controller.js,me.routes.js}
+- backend/tests/{m4.procurement.test.js,m5.production-workforce.test.js}
+
+AI Service (already present at continuation start, verified):
+- ai-service/app/routers/inventory.py
+- ai-service/app/schemas/inventory.py
+- ai-service/app/services/inventory.py
+- ai-service/tests/test_inventory.py
+- contracts/inventory-recommendation.fixture.json
+
+Frontend (already present at continuation start, plus tests created in this continuation):
+- frontend/src/api/{ai.js,artisans.js,attendance.js,batches.js,inventory.js,me.js,productionEntries.js,purchaseOrders.js}
+- frontend/src/components/AiRecommendationPanel.jsx
+- frontend/src/features/procurement/{PurchaseOrdersPage.jsx,PurchaseOrderDetailPage.jsx}
+- frontend/src/features/inventory/InventoryOverviewPage.jsx
+- frontend/src/features/production/{BatchesPage.jsx,BatchDetailPage.jsx}
+- frontend/src/features/artisans/ArtisansPage.jsx
+- frontend/src/features/workforce/AttendancePage.jsx
+- frontend/src/features/mywork/MyWorkPage.jsx
+- Created in this continuation:
+  - frontend/src/features/procurement/PurchaseOrderDetailPage.test.jsx
+  - frontend/src/features/inventory/InventoryOverviewPage.test.jsx
+  - frontend/src/features/production/BatchDetailPage.test.jsx
+  - frontend/src/features/mywork/MyWorkPage.test.jsx
+  - reports/milestone-04-05-completion.txt
+
+==================================================
+4. FILES MODIFIED
+==================================================
+
+Modified in this continuation:
+- frontend/src/App.jsx (fixed duplicate `inventory` route shadowing by moving `MaterialsPage` to `/materials` and keeping `/inventory` for `InventoryOverviewPage`; added `/my-attendance` route for `MyWorkPage`)
+- frontend/src/components/AiRecommendationPanel.jsx (fixed relative imports from `../../` to `../` / `./` so Vite build succeeds)
+- frontend/src/components/ConfirmDialog.jsx (added `children` prop rendering so receipt invoice/note, batch assignment, and attendance dialogs render their form fields)
+- frontend/src/features/inventory/InventoryOverviewPage.jsx (fixed `listMaterials` import from `../../api/materials.js`; added link to `/materials`)
+- frontend/src/features/orders/OrderDetailPage.jsx (integrated `AiRecommendationPanel` on Materials tab for authorized roles)
+- frontend/src/features/orders/OrderDetailPage.test.jsx (added `ai.js` mock for `AiRecommendationPanel`)
+- frontend/src/features/procurement/PurchaseOrdersPage.jsx (added order `materialPlan` line prefill on `orderId` selection and material `unitCostPaise` default; fixed `forOrder` interpolation)
+- frontend/src/features/procurement/PurchaseOrderDetailPage.jsx (added `supplierInvoiceNo` and `note` inputs to receipt dialog and displayed receipt metadata + linked order link)
+- frontend/src/features/production/BatchesPage.jsx (omitted empty `supervisorId` on batch creation to satisfy strict ObjectId validation)
+- frontend/src/features/production/BatchDetailPage.jsx (fixed array `listAssignments` handling, removed invalid `batchId` query param from `listAttendance`, stripped `artisanName` from `markAttendanceBulk` payload, added individual verify, bulk verify, reject with reason dialog, and supervisor on-behalf entry submission)
+- frontend/src/features/workforce/AttendancePage.jsx (stripped `artisanName` from `markAttendanceBulk` payload to satisfy strict Zod schema)
+- frontend/src/features/mywork/MyWorkPage.jsx (added missing `useMutation` import, `initialTab` prop, loading/error states on entries, and `rejectionReason` display)
+- frontend/src/i18n/en.json and frontend/src/i18n/ta.json (added matching M4/M5 UI keys)
+
+==================================================
+5. API ENDPOINTS IMPLEMENTED
+==================================================
+
+- `/api/purchase-orders`: `GET /`, `POST /`, `GET /:id`, `POST /:id/receive`, `POST /:id/cancel`
+- `/api/ai`: `POST /inventory-recommendation`
+- `/api/artisans`: `GET /`, `POST /`, `GET /:id`, `PATCH /:id`
+- `/api/batches`: `GET /`, `POST /`, `GET /:id`, `POST /:id/issue-materials`, `GET /:id/assignments`, `POST /:id/assignments`
+- `/api/attendance`: `GET /`, `POST /bulk`
+- `/api/production-entries`: `GET /`, `POST /`, `POST /verify-bulk`, `POST /:id/verify`, `POST /:id/reject`
+- `/api/me`: `GET /assignments`, `GET /attendance`, `GET /entries`
+- FastAPI: `POST /v1/inventory/recommend` (plus `GET /health`)
+
+==================================================
+6. DATABASE MODELS AND INDEXES
+==================================================
+
+- `PurchaseOrder` (`purchaseOrders`): `poNo` (unique), `supplierId`, `orderId`, `status`, `lines`, `totalPaise`, `supplierInvoiceNo`, `receivedAt`, `idempotencyKey` (unique sparse), timestamps.
+- `Artisan` (`artisans`): `artisanNo` (unique), `name`, `nameTa`, `phone`, `skills`, `village`, `paymentPreference`, `status`, timestamps.
+- `ProductionBatch` (`productionBatches`): `batchNo` (unique), `orderId`, `lineNo`, `productId`, `plannedQty`, `status`, `bomSnapshot`, `materialsIssued`, `issueIdempotencyKey`, `progress.verifiedByTask`, timestamps.
+- `WorkAssignment` (`workAssignments`): `batchId`, `artisanId`, `taskCode`, `assignedQty`, `completedQty`, `status`, timestamps.
+- `AttendanceRecord` (`attendanceRecords`): unique compound `(artisanId, dateKey)`, `status`, `batchId`, `markedBy`, timestamps.
+- `ProductionEntry` (`productionEntries`): `entryNo` (unique), `batchId`, `assignmentId`, `artisanId`, `taskCode`, `workDateKey`, `qty`, `verifiedQty`, `status`, `rejectionReason`, `clientRequestId`, timestamps.
+
+==================================================
+7. SEED CHANGES
+==================================================
+
+No Atlas seed writes were executed in this continuation. Existing seed scripts (`seedUsers.js`, `seedMasterData.js`, `seedOpeningInventory.js`) remain idempotent and guarded for `erp` only.
+
+==================================================
+8. PURCHASE ORDER CREATION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m4.procurement.test.js`:
+- `PO create is APPROVED with line snapshots, integer paise totals, no stock change, and strict validation` passed.
+
+==================================================
+9. RECEIPT AND REPLAY EVIDENCE
+==================================================
+
+Verified in `backend/tests/m4.procurement.test.js`:
+- `M4 exact receipt: stock received once, shortage auto-reserved, order READY, reconciliation clean, no batch` passed.
+- `concurrent receipts with the same key apply stock once; different keys never double-receive [transactionsSupported=true]` passed.
+- `concurrent receipts with the same key apply stock once; different keys never double-receive [transactionsSupported=false]` passed.
+
+==================================================
+10. AUTO-RESERVATION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m4.procurement.test.js`:
+- Receiving the recommended PO quantities against the M3 demo order (`AWAITING_MATERIALS`) reserves only the outstanding shortages (`RM-YARN40` 16.5 kg, `RM-BAG` 40 pc), preserves the original `materialPlan` snapshot, and transitions the order to `READY_FOR_PRODUCTION`.
+
+==================================================
+11. AI RECOMMENDATION SOURCE AND FALLBACK EVIDENCE
+==================================================
+
+Verified in `backend/tests/m4.procurement.test.js` and `ai-service/tests/test_inventory.py`:
+- `Node computeMaterialPlan matches the shared golden AI fixture exact...` passed.
+- `AI recommendation falls back to Node when unconfigured, with exact golden numbers` passed (`source: "node-fallback"`).
+- `AI service parity match is returned; a numeric mismatch returns Node values with parityMismatch` passed.
+- `AI circuit opens after repeated failures, then short-circuits; timeout...` passed.
+- FastAPI `test_recommendation_matches_golden_fixture` passed (11/11 pytest tests).
+
+==================================================
+12. INVENTORY RECONCILIATION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m4.procurement.test.js` and `backend/tests/m5.production-workforce.test.js`:
+- Reconciliation drift is zero after M4 receipt + auto-reservation and after M5 material issue.
+
+==================================================
+13. BATCH CREATION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m5.production-workforce.test.js`:
+- Batch creation from `READY_FOR_PRODUCTION` order (`TWL-001`, qty 100) succeeds; invalid order statuses and `plannedQty` exceeding remaining line qty are rejected.
+
+==================================================
+14. MATERIAL ISSUE EVIDENCE
+==================================================
+
+Verified in `backend/tests/m5.production-workforce.test.js`:
+- `concurrent material issue with the same key writes stock once [transactionsSupported=true]` and `[transactionsSupported=false]` passed.
+- Material issue consumes order reservations, updates batch to `MATERIAL_ISSUED` and order to `IN_PRODUCTION`.
+
+==================================================
+15. ARTISAN ASSIGNMENT EVIDENCE
+==================================================
+
+Verified in `backend/tests/m5.production-workforce.test.js` and `frontend/src/features/production/BatchDetailPage.test.jsx`:
+- Skill validation and Section 12.2 assignment caps enforced; first valid assignment moves batch to `IN_PROGRESS`.
+
+==================================================
+16. ATTENDANCE RULE EVIDENCE
+==================================================
+
+Verified in `backend/tests/m5.production-workforce.test.js`:
+- Upsert on `(artisanId, dateKey)`, future date rejection, and `NO_ATTENDANCE` 409 when submitting output without attendance all passed.
+
+==================================================
+17. PRODUCTION ENTRY EVIDENCE
+==================================================
+
+Verified in `backend/tests/m5.production-workforce.test.js` and `frontend/src/features/mywork/MyWorkPage.test.jsx`:
+- `ARTISAN` self-scope from JWT, `SUPERVISOR` on-behalf authorization, cumulative assignment caps, concurrent output submission, rejection with reason, and resubmission all passed.
+
+==================================================
+18. VERIFICATION AND BATCH STATUS EVIDENCE
+==================================================
+
+Verified in `backend/tests/m5.production-workforce.test.js` and `frontend/src/features/production/BatchDetailPage.test.jsx`:
+- Individual verification, duplicate verification idempotency, bulk verification partial success reporting, and batch/order transition to `PENDING_QC` / `QUALITY_CHECK` when all routing tasks are verified all passed.
+
+==================================================
+19. BACKEND TEST RESULTS
+==================================================
+
+Command: `cd backend; npm test` (`vitest run --pool=forks --poolOptions.forks.singleFork`)
+- Result: 10 test files passed, 92/92 tests passed (Duration: 137.72s).
+
+==================================================
+20. FRONTEND TEST RESULTS
+==================================================
+
+Command: `cd frontend; npm test` (`vitest run`)
+- Result: 12 test files passed, 44/44 tests passed (Duration: 17.53s).
+
+==================================================
+21. FRONTEND BUILD RESULT
+==================================================
+
+Command: `cd frontend; npm run build` (`vite build`)
+- Initial baseline build failed on `InventoryOverviewPage.jsx` (`listMaterials` import) and `AiRecommendationPanel.jsx` (relative imports).
+- After fixes, `vite build` succeeded: 229 modules transformed, built in 12.29s (`dist/assets/index-CI3KH2ea.js` 600.85 kB).
+
+==================================================
+22. FASTAPI REGRESSION RESULTS
+==================================================
+
+Command: `cd ai-service; .\.venv\Scripts\python -m pytest -q`
+- Result: 11 passed, 1 warning in 1.62s.
+
+==================================================
+23. TRANSACTION MODE RESULTS
+==================================================
+
+- `USE_TRANSACTIONS=auto` (default): 10/10 files, 92/92 tests passed (137.72s).
+- `USE_TRANSACTIONS=on`: 10/10 files, 92/92 tests passed (131.60s).
+- `USE_TRANSACTIONS=off`: 10/10 files, 92/92 tests passed (131.76s).
+
+==================================================
+24. ATLAS VERIFICATION STATUS
+==================================================
+
+- Verified `connectDb()` against configured `MONGODB_URI` (without printing secrets): `dbName: "erp"`, `msg: "mongodb connected"`, `error: null`.
+- No Atlas collections were dropped or modified, and no demo workflow was executed against Atlas.
+- Note: Atlas IP allowlist `0.0.0.0/0` still needs restriction to a trusted `/32` IP before production freeze.
+
+==================================================
+25. SECURITY FINDINGS AND UNRESOLVED VULNERABILITIES
+==================================================
+
+- `cd backend; npm audit --json`: `{"info":0,"low":0,"moderate":1,"high":1,"critical":4,"total":6}` (left unchanged per no-upgrade / no-`npm audit fix --force` rule).
+- `cd frontend; npm audit --json`: `{"info":0,"low":0,"moderate":3,"high":1,"critical":2,"total":6}` (left unchanged per no-upgrade / no-`npm audit fix --force` rule).
+- All protected routes enforce `authenticate`, `authorize(permission)`, strict Zod schemas, `Idempotency-Key` checks on mutating endpoints, and `scopeToSelf` on `/api/me/*`.
+
+==================================================
+26. KNOWN LIMITATIONS
+==================================================
+
+- `BatchDetailPage.jsx` uses default routing `['WEAVING', 'DYEING', 'FINISHING']` for progress display when product routing is not embedded on the batch object.
+- `BatchesPage.jsx` supervisor dropdown lists no fetched supervisor users (supervisorId is optional and omitted when unselected).
+- Atlas IP allowlist `0.0.0.0/0` remains open and must be restricted manually.
+
+==================================================
+27. CONFIRMATION THAT M6+ WAS NOT IMPLEMENTED
+==================================================
+
+Confirmed: No M6+ features (quality inspections, defect attribution, rework, wage rates, wage preview/run, payments, wage reconciliation, My Wages, dashboard, reports, AI assistant/ask, demand forecasting, ML training, notifications, QR labels, offline queue, or deployment) were implemented.

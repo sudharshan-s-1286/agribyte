@@ -1,0 +1,307 @@
+AGRIBYTE — M4/M5 FIXES + M6 + M7 COMPLETION REPORT
+Rural Manufacturing ERP | Quality, Wages, Payments, Dashboard, Reports, Assistant & Full E2E
+Repository: D:\COLLEGE\New folder\agribyte
+Report generated after executing every check listed below. No commit, push, deployment,
+cloud-resource creation, Atlas network-list change, or secret disclosure occurred.
+
+==================================================
+1. M4/M5 LIMITATION FIXES
+==================================================
+
+Fix 1 — Actual product routing in Batch UI:
+- Added `routing` snapshot (`[{ taskCode, sequence }]`) to `ProductionBatch` (`productionBatch.model.js`).
+- `batchesService.createBatch` validates that the product has non-empty `routing`, sorts by `sequence`, and snapshots it; `getBatch` resolves from `productsService.getProduct` for legacy batches and throws `INVALID_STATE` (409) if missing.
+- `BatchDetailPage.jsx` now renders task progress and assignment task options from `batch.routing` sorted by `sequence`, and shows `<ErrorState />` if `routing` is missing instead of hardcoding `WEAVING -> DYEING -> FINISHING`.
+- Verified with custom reordered routing (`SPINNING -> WARPING`) and missing routing tests in `BatchDetailPage.test.jsx`.
+
+Fix 2 — Supervisor selection during batch creation:
+- `batchesService.createBatch` now requires `supervisorId` to reference an `ACTIVE` user with role `SUPERVISOR` (rejects `ADMIN`, `MANAGER`, `ARTISAN`, or inactive users with `422 VALIDATION_ERROR`); when `SUPERVISOR` creates a batch and omits `supervisorId`, it defaults to the authenticated supervisor's ID.
+- `BatchesPage.jsx` fetches `listUsers()` for `ADMIN`/`MANAGER`, filters to `ACTIVE` + `SUPERVISOR`, renders loading/empty/error states, and passes the selected `supervisorId`; `SUPERVISOR` uses `user.id` without calling `/api/users`.
+- Verified in `BatchesPage.test.jsx`.
+
+==================================================
+2. M6 QUALITY IMPLEMENTATION
+==================================================
+
+- Implemented `backend/src/modules/quality/` (`qualityInspection.model.js`, `quality.validator.js`, `quality.service.js`, `quality.controller.js`, `quality.routes.js`).
+- `qualityInspections` is append-only with unique `inspectionNo` (`QI-0001`), unique `idempotencyKey`, and `{ batchId: 1, createdAt: 1 }`.
+- Endpoints: `GET /api/quality/queue`, `GET /api/inspections`, `POST /api/batches/:id/inspections` (INSPECTOR only, requires `Idempotency-Key` UUID), plus `POST /api/batches/:id/close`.
+- Defect attribution fairness: tagged `REWORK` increments `entry.heldQty`, tagged `SCRAP` increments `entry.scrappedQty`; untagged defects do not deduct from any artisan's payable quantity.
+- Reinspection (`REWORK -> QC_PASSED`) releases held units on tagged entries and updates `order.lines[].acceptedQty` + transitions `QUALITY_CHECK -> IN_PRODUCTION -> QUALITY_CHECK -> READY_FOR_DELIVERY` via `ordersService.recordQualityOutcome`.
+- Frontend: `QualityPage.jsx` (`/quality`) + `QualityPage.test.jsx`.
+
+==================================================
+3. M6 WAGE IMPLEMENTATION
+==================================================
+
+- Implemented `WageRate` (`wageRates`) with immutable effective-dated rows and unique index `(productId, taskCode, effectiveFromKey)`.
+- Implemented `WageEntry` (`wageEntries`) with `idempotencyKey = "WE:<entryId>:<cumulativeGeneratedQtyAfter>"` unique index and integer-paise calculation `amountPaise = qty * ratePaise`.
+- Eligibility: `VERIFIED` entries on batches in `{ REWORK, QC_PASSED, CLOSED }` covered by an `INITIAL` inspection; `PENDING_QC` is excluded.
+- Endpoints: `GET/POST /api/wage-rates`, `GET /api/wages/preview`, `POST /api/wages/run` (`ACCOUNTANT` only; `ADMIN` excluded), `GET /api/wages`, `GET /api/me/wages`.
+- Frontend: `WagesPage.jsx` (`/wages`) with preview breakdown (`"2 held for rework"`), `ConfirmDialog` before run, and `MyWagesPage.jsx` (`/my-wages`).
+
+==================================================
+4. M6 PAYMENT IMPLEMENTATION
+==================================================
+
+- Implemented `PaymentRecord` (`paymentRecords`) with five-layer duplicate payment prevention (Section 12.7):
+  1) Frontend single-submit disable + one UUID `Idempotency-Key` per open form reused on retry.
+  2) Unique `paymentRecords.idempotencyKey` (replay returns `meta.replayed: true`; payload mismatch returns `409 IDEMPOTENCY_KEY_REUSED`).
+  3) Unique multikey index on `paymentRecords.wageEntryIds`.
+  4) Conditional `WageEntry.collection.updateMany` (`status: 'PENDING', paymentId: null`) verifying `modifiedCount === wageEntryIds.length` and server-side `totalPaise` recalculation.
+  5) `PAYMENT_RECORDED` audit log.
+- Supports both atomic transactions (`USE_TRANSACTIONS=on`) and `INITIATED -> RECORDED` forward-recovery (`POST /api/payments/:id/reconcile`).
+- Endpoints: `POST /api/payments` (`ACCOUNTANT` only), `GET /api/payments`, `GET /api/payments/:id`, `POST /api/payments/:id/reconcile`, `GET /api/me/payments`.
+
+==================================================
+5. M7 DASHBOARD IMPLEMENTATION
+==================================================
+
+- Implemented `backend/src/modules/dashboard/` (`dashboard.service.js`, `dashboard.routes.js`).
+- `GET /api/dashboard/summary` aggregates live MongoDB collections (`Order`, `ProductionBatch`, `RawMaterial`, `QualityInspection`, `Artisan`, `AttendanceRecord`, `WageEntry`) with a 30-second in-memory cache and role-filtered KPIs.
+- `GET /api/dashboard/activity` (`ADMIN`, `MANAGER`) returns latest 20 `AuditLog` entries without secrets.
+- Frontend: `DashboardPage.jsx` (`/dashboard`) + `DashboardPage.test.jsx`.
+
+==================================================
+6. M7 REPORTS IMPLEMENTATION
+==================================================
+
+- Implemented `backend/src/modules/reports/` (`reports.service.js`, `reports.routes.js`) for the exact three MVP reports:
+  1) `GET /api/reports/inventory-status` (`STOREKEEPER`, `MANAGER`, `ACCOUNTANT`, `ADMIN`)
+  2) `GET /api/reports/production-summary` (`SUPERVISOR`, `INSPECTOR`, `MANAGER`, `ADMIN`)
+  3) `GET /api/reports/wage-payment-statement` (`ACCOUNTANT`, `MANAGER`, `ADMIN`)
+- Frontend: `ReportsPage.jsx` (`/reports`) with role-filtered tabs, date filters, INR formatting, print button + `ReportsPage.test.jsx`.
+
+==================================================
+7. M7 ASSISTANT IMPLEMENTATION
+==================================================
+
+- Extended `backend/src/modules/ai/` (`ai.validator.js`, `ai.service.js`, `ai.controller.js`, `ai.routes.js`) with `GET /api/ai/tools` and `POST /api/ai/ask` (`ARTISAN` excluded via `ai:read`).
+- Implements the 7 approved tools (`get_dashboard_summary`, `get_low_stock`, `get_material_shortages`, `get_order_status`, `get_production_progress`, `get_quality_summary`, `get_pending_wages`) through module services only.
+- Deterministic lowercase keyword routing + `ORD-\d{4}-\d{4}` / `BATCH-\d{4}` regex + role checks at both discovery and execution. Returns `source: "node-template"`, `isGenerative: false`.
+- Frontend: `AssistantPage.jsx` (`/ai`) with `"Rule-based, data-grounded"` badge + `AssistantPage.test.jsx`.
+
+==================================================
+8. FILES CREATED
+==================================================
+
+Backend:
+- backend/src/modules/quality/{qualityInspection.model.js,quality.validator.js,quality.service.js,quality.controller.js,quality.routes.js}
+- backend/src/modules/wages/{wageRate.model.js,wageEntry.model.js,paymentRecord.model.js,wages.validator.js,wages.service.js,payments.service.js,wages.controller.js,wages.routes.js}
+- backend/src/modules/dashboard/{dashboard.service.js,dashboard.routes.js}
+- backend/src/modules/reports/{reports.service.js,reports.routes.js}
+- backend/tests/{m6.quality-wages-payments.test.js,m7.dashboard-reports-ai-e2e.test.js}
+
+Frontend:
+- frontend/src/api/{quality.js,wages.js,payments.js,dashboard.js,reports.js}
+- frontend/src/features/quality/{QualityPage.jsx,QualityPage.test.jsx}
+- frontend/src/features/wages/{WagesPage.jsx,WagesPage.test.jsx}
+- frontend/src/features/mywork/{MyWagesPage.jsx,MyWagesPage.test.jsx}
+- frontend/src/features/dashboard/{DashboardPage.jsx,DashboardPage.test.jsx}
+- frontend/src/features/reports/{ReportsPage.jsx,ReportsPage.test.jsx}
+- frontend/src/features/ai/{AssistantPage.jsx,AssistantPage.test.jsx}
+- frontend/src/features/production/BatchesPage.test.jsx
+
+Report:
+- reports/milestone-06-07-completion.txt
+
+==================================================
+9. FILES MODIFIED
+==================================================
+
+- backend/src/config/constants.js
+- backend/src/config/permissions.js
+- backend/src/app.js
+- backend/src/modules/orders/orders.service.js
+- backend/src/modules/production/{productionBatch.model.js,batches.service.js,batches.controller.js,batches.routes.js,productionEntries.service.js}
+- backend/src/modules/me/{me.controller.js,me.routes.js}
+- backend/src/modules/ai/{ai.validator.js,ai.service.js,ai.controller.js,ai.routes.js}
+- backend/tests/helpers/db.js
+- frontend/src/App.jsx
+- frontend/src/app/{navConfig.js,RoleNavigation.test.jsx}
+- frontend/src/api/{ai.js,me.js}
+- frontend/src/features/production/{BatchesPage.jsx,BatchDetailPage.jsx,BatchDetailPage.test.jsx}
+- frontend/src/i18n/{en.json,ta.json}
+
+==================================================
+10. API ENDPOINTS IMPLEMENTED
+==================================================
+
+- Quality: `GET /api/quality/queue`, `GET /api/inspections`, `POST /api/batches/:id/inspections`, `POST /api/batches/:id/close`
+- Wages & Rates: `GET/POST /api/wage-rates`, `GET /api/wages/preview`, `POST /api/wages/run`, `GET /api/wages`
+- Payments: `POST /api/payments`, `GET /api/payments`, `GET /api/payments/:id`, `POST /api/payments/:id/reconcile`
+- Artisan Self-Service: `GET /api/me/wages`, `GET /api/me/payments`
+- Dashboard: `GET /api/dashboard/summary`, `GET /api/dashboard/activity`
+- Reports: `GET /api/reports/inventory-status`, `GET /api/reports/production-summary`, `GET /api/reports/wage-payment-statement`
+- Assistant: `GET /api/ai/tools`, `POST /api/ai/ask`
+
+==================================================
+11. DATABASE MODELS AND INDEXES
+==================================================
+
+- `QualityInspection` (`qualityinspections`): `inspectionNo` (unique), `idempotencyKey` (unique), `{ batchId: 1, createdAt: 1 }`
+- `WageRate` (`wagerates`): `{ productId: 1, taskCode: 1, effectiveFromKey: 1 }` (unique)
+- `WageEntry` (`wageentries`): `wageNo` (unique), `idempotencyKey` (unique), `{ artisanId: 1, status: 1 }`, `{ status: 1, createdAt: -1 }`, `{ paymentId: 1 }` (sparse), `{ productionEntryId: 1 }`
+- `PaymentRecord` (`paymentrecords`): `paymentNo` (unique), `idempotencyKey` (unique), `{ wageEntryIds: 1 }` (unique multikey), `{ artisanId: 1, paidAt: -1 }`
+- `ProductionBatch`: added `routing: [{ taskCode, sequence }]`
+
+==================================================
+12. QUALITY INSPECTION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js` and `m7.dashboard-reports-ai-e2e.test.js`:
+- INITIAL inspection on `BATCH-0001` (`PENDING_QC`): 100 inspected, 98 accepted, 2 `COLOUR_BLEED` `REWORK` tagged to Meena -> batch `REWORK`, `reworkOutstandingQty = 2`, order `acceptedQty = 98`, `IN_PRODUCTION`, Meena `heldQty = 2`.
+- Replay with same `Idempotency-Key` returns `replayed: true` without double-holding.
+- Untagged `SCRAP` defect does not reduce any artisan's payable quantity.
+
+==================================================
+13. REINSPECTION AND HOLD-RELEASE EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js` and `m7.dashboard-reports-ai-e2e.test.js`:
+- REINSPECTION on `BATCH-0001`: 2 inspected, 2 accepted -> Meena `heldQty` decreases 2 -> 0, batch `QC_PASSED`, order `acceptedQty = 100`, `READY_FOR_DELIVERY`.
+
+==================================================
+14. WAGE PREVIEW CALCULATION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js` and `m7.dashboard-reports-ai-e2e.test.js`:
+- `PENDING_QC` preview returns `totalPaise: 0`.
+- After initial inspection (Meena 38 payable, Lakshmi 30, Selvi 30, Murugan 100, Kavitha 100): preview returns `totalPaise: 689000` (₹6,890).
+
+==================================================
+15. WAGE GENERATION AND IDEMPOTENCY EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js` and `m7.dashboard-reports-ai-e2e.test.js`:
+- Run 1: `created: 5, totalPaise: 689000`.
+- Re-run before reinspection: `created: 0`.
+- Run 2 after reinspection: `created: 1, totalPaise: 11000` (Meena's 2-unit ₹110 slice).
+- Combined generated wages: `700000` paise (₹7,000).
+
+==================================================
+16. PAYMENT FIVE-LAYER EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js` (`CASH`, `UPI`, `BANK_TRANSFER`):
+- Frontend single-submit disable + UUID key tested in `WagesPage.test.jsx`.
+- Same `Idempotency-Key` replay returns `meta.replayed: true`.
+- Different `Idempotency-Key` on same wage entries returns `409 ALREADY_PAID`.
+- Cross-artisan wage entries rejected (`422 VALIDATION_ERROR`).
+- `PAYMENT_RECORDED` audit log written for each recorded payment.
+
+==================================================
+17. PAYMENT CONCURRENCY EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js` (`transactionsSupported=true` and `false`):
+- 10 parallel `createPayment` calls with 10 distinct `Idempotency-Key`s for Meena's wage entry: `Promise.allSettled` yields exactly `1` fulfilled and `1` `PaymentRecord` in MongoDB.
+
+==================================================
+18. PAYMENT RECONCILIATION EVIDENCE
+==================================================
+
+Verified in `backend/tests/m6.quality-wages-payments.test.js`:
+- Simulated crash with `PaymentRecord` in `INITIATED` status -> `reconcilePayment` transitions payment to `RECORDED`, marks `WageEntry` `PAID`, and replay returns `replayed: true`.
+
+==================================================
+19. DASHBOARD EVIDENCE
+==================================================
+
+Verified in `backend/tests/m7.dashboard-reports-ai-e2e.test.js` and `DashboardPage.test.jsx`:
+- Empty DB returns `orders.total = 0`, `pendingWagesPaise = 0`.
+- Post-E2E returns `orders.completed = 1`, `pendingWagesPaise = 0`, `defects.rejected = 2`, and `activity` returns audit rows for `MANAGER`/`ADMIN` (403 for `STOREKEEPER`).
+
+==================================================
+20. REPORT OUTPUT EVIDENCE
+==================================================
+
+Verified in `backend/tests/m7.dashboard-reports-ai-e2e.test.js` and `ReportsPage.test.jsx`:
+- `/api/reports/inventory-status` returns 4 materials.
+- `/api/reports/production-summary` returns `BATCH-0001`.
+- `/api/reports/wage-payment-statement` reconciles `totalPaise: 700000`, `paidPaise: 700000`, `pendingPaise: 0`.
+
+==================================================
+21. ASSISTANT TOOL AND ROLE-FILTER EVIDENCE
+==================================================
+
+Verified in `backend/tests/m7.dashboard-reports-ai-e2e.test.js` and `AssistantPage.test.jsx`:
+- `ARTISAN` receives `403` on `/api/ai/tools` and `/api/ai/ask`.
+- `STOREKEEPER` receives `403` when asking about pending wages.
+- `MANAGER` asking about `ORD-2026-0001` status receives `source: "node-template"`, `isGenerative: false`, `answer` containing `COMPLETED`.
+- Unmatched question returns `toolsUsed: []`, `isGenerative: false`.
+
+==================================================
+22. FULL E2E WORKFLOW OUTPUT
+==================================================
+
+`tests/m7.dashboard-reports-ai-e2e.test.js` (2/2 passed) executes the full 19-step HTTP workflow against an isolated in-memory MongoDB replica set:
+- Order -> BOM calc -> Material check -> Confirm -> AI rec -> PO -> Receive -> Batch -> Material issue -> 5 Artisans + Assignments + Attendance -> 5 Entries + Verify -> Initial QC (98/2) -> Wages ₹6,890 -> Reinspection (2) -> Wages +₹110 -> 5 Payments (₹7,000) -> Deliver (`COMPLETED`) -> Dashboard/Reports/Assistant -> Inventory reconciliation (`inSync === true` for all materials).
+
+==================================================
+23. FINAL ₹7,000 WAGE RECONCILIATION
+==================================================
+
+- Meena (WEAVING): 38 * ₹55 (₹2,090) + 2 * ₹55 (₹110) = ₹2,200 (220,000 paise)
+- Lakshmi (WEAVING): 30 * ₹55 = ₹1,650 (165,000 paise)
+- Selvi (WEAVING): 30 * ₹55 = ₹1,650 (165,000 paise)
+- Murugan (DYEING): 100 * ₹8 = ₹800 (80,000 paise)
+- Kavitha (FINISHING): 100 * ₹7 = ₹700 (70,000 paise)
+- Total generated & paid: ₹7,000 (700,000 paise); final pending wages: ₹0.
+
+==================================================
+24. BACKEND TEST RESULTS
+==================================================
+
+Command: `cd backend; npm test` (`vitest run --pool=forks --poolOptions.forks.singleFork`)
+- Result: **12 test files passed, 99/99 tests passed** (Duration: 182.11s).
+
+==================================================
+25. FRONTEND TEST AND BUILD RESULTS
+==================================================
+
+- `cd frontend; npm test`: **19 test files passed, 54/54 tests passed** (Duration: 19.62s).
+- `cd frontend; npm run build`: **Passed** (`vite build` transformed 241 modules in 12.35s).
+
+==================================================
+26. FASTAPI REGRESSION RESULTS
+==================================================
+
+- `cd ai-service; .\.venv\Scripts\python -m pytest -q`: **11 passed, 1 warning in 1.36s**.
+
+==================================================
+27. TRANSACTION MODE RESULTS
+==================================================
+
+- `auto` (default): **12/12 files, 99/99 passed** (182.11s)
+- `USE_TRANSACTIONS=on`: **12/12 files, 99/99 passed** (170.33s)
+- `USE_TRANSACTIONS=off`: **12/12 files, 99/99 passed** (170.27s)
+
+==================================================
+28. ATLAS VERIFICATION STATUS
+==================================================
+
+- Verified `connectDb()` against configured `MONGODB_URI` (without printing secrets): `dbName: "erp"`, `msg: "mongodb connected"`, `error: null`.
+- All M6/M7 tests and the 19-step E2E ran against an isolated in-memory MongoDB replica set (`mongodb-memory-server`), not Atlas.
+- Atlas IP allowlist `0.0.0.0/0` still needs restriction to a trusted `/32` IP.
+
+==================================================
+29. SECURITY FINDINGS AND DEPENDENCY AUDIT
+==================================================
+
+- `backend` `npm audit`: 6 vulnerabilities (1 moderate, 1 high, 4 critical) — untouched per no-upgrade policy.
+- `frontend` `npm audit`: 6 vulnerabilities (3 moderate, 1 high, 2 critical) — untouched per no-upgrade policy.
+- All M6/M7 routes enforce `authenticate` + `authorize`, strict Zod schemas, `ADMIN` excluded from `wages:run`/`payments:create`, `/me/*` scoped to token `artisanId`, and append-only `qualityInspections`/`wageRates`.
+
+==================================================
+30. KNOWN LIMITATIONS
+==================================================
+
+- Full 19-step E2E ran against in-memory MongoDB replica set rather than live Atlas to avoid mutating shared business data.
+- `npm run db:indexes` was not re-run against Atlas in this session (recommended before live demo).
+
+==================================================
+31. CONFIRMATION THAT M8+ WAS NOT IMPLEMENTED
+==================================================
+
+Confirmed: No M8+ or non-goal features (deployment, FastAPI demand forecasting, ML training, LLM-based assistant, dashboard charts, CSV export, notifications, QR labels, offline queue, or extra reports) were implemented.

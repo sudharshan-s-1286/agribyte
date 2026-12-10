@@ -1,0 +1,110 @@
+AGRIBYTE — M8, M9 AND M10 COMPLETION REPORT
+Rural Manufacturing ERP | Deployment Readiness, Selective Enhancements & Demo Hardening
+Repository: D:\COLLEGE\New folder\agribyte
+Report generated after executing every check listed below. No commit, push, deployment,
+cloud-resource creation, Atlas network-list change, or secret disclosure occurred.
+
+==================================================
+1. M8, M9 AND M10 COMPLETION STATUS
+==================================================
+
+- M8 (Deployment Readiness & Live Demo Prep): PASS (local configuration, Atlas index sync, and smoke/warmup scripts ready; live Render deployment is MANUAL ACTION REQUIRED / NOT RUN until Render services are created and URLs provided).
+- M9 (Selective Hackathon-Impact Enhancements): PASS (Tamil artisan UX verified, live-data Dashboard progress bars added, safe CSV export added to all 3 MVP reports; M9.4 Forecast intentionally skipped per prompt scope).
+- M10 (Final Hardening & Hackathon Demo Preparation): PASS (security review, dependency audit classification, final test & build verification, concise demo runbook in README.md).
+
+==================================================
+2. FEATURES ALREADY PRESENT AND REUSED
+==================================================
+
+- M0–M7 backend, frontend, and FastAPI modules preserved intact (no rewrites).
+- Existing `ai-service/app/routers/inventory.py` and `contracts/inventory-recommendation.fixture.json` golden fixture parity reused.
+- Existing `backend/src/modules/ai/ai.client.js` (3s timeout, 1 retry, 3-failure/60s circuit breaker, `node-fallback` parity guard) reused.
+- Existing `scripts/smoke.mjs`, `scripts/warmup.mjs`, and `backend/src/seed/syncIndexes.js` extended rather than duplicated.
+- Existing English + Tamil `MyWorkPage.jsx` and `MyWagesPage.jsx` artisan flows reused.
+
+==================================================
+3. FILES CREATED OR MODIFIED
+==================================================
+
+Created:
+- reports/milestone-08-10-completion.txt
+
+Modified:
+- render.yaml (added `agribyte-ai` Python FastAPI free web service + updated M8 checklist)
+- backend/src/seed/syncIndexes.js (added M6 models: `QualityInspection`, `WageRate`, `WageEntry`, `PaymentRecord`)
+- scripts/smoke.mjs (added read-only M4–M7 endpoint checks, `/api/ai/ask`, and FastAPI `/health`)
+- frontend/src/features/dashboard/DashboardPage.jsx (added live-data visual progress bars for orders, production completion, and attendance)
+- frontend/src/features/reports/ReportsPage.jsx (added `csvEscape` formula-injection-safe CSV export for all 3 MVP reports)
+- frontend/src/features/reports/ReportsPage.test.jsx (added CSV export & `csvEscape` formula-neutralization assertions)
+- frontend/src/i18n/{en.json,ta.json} (added `m7.reports.exportCsv` key)
+- README.md (updated M0–M10 status and added concise 11-step Hackathon Demo Runbook + backup fallback procedure)
+
+==================================================
+4. DEPLOYMENT CONFIGURATION AND ACTUAL DEPLOYMENT STATUS
+==================================================
+
+- `render.yaml`: PASS — defines 3 free-tier Render services:
+  1) `agribyte-api` (Node Web Service, `rootDir: backend`, `buildCommand: npm ci`, `startCommand: npm start`, `healthCheckPath: /api/health`)
+  2) `agribyte-ai` (Python Web Service, `rootDir: ai-service`, `buildCommand: pip install -r requirements.txt`, `startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT`, `healthCheckPath: /health`)
+  3) `agribyte-web` (Static Site, `rootDir: frontend`, `buildCommand: npm ci && npm run build`, `staticPublishPath: dist`, SPA rewrite `/* -> /index.html`)
+- Live Cloud Deployment: NOT RUN / MANUAL ACTION REQUIRED — no Render deployment, git push, or cloud resource creation was performed in this session.
+
+==================================================
+5. ATLAS INDEX VERIFICATION STATUS
+==================================================
+
+- Pre-check (`connectDb()`): PASS — `dbName: "erp"`, `msg: "mongodb connected"`, `error: null`.
+- Index Sync (`cd backend; npm run db:indexes`): PASS — synced all 20 collections:
+  `users, auditLogs, artisans, customers, products, billsOfMaterials, suppliers, rawMaterials, stockMovements, orders, purchaseOrders, productionBatches, workAssignments, productionEntries, attendanceRecords, qualityInspections, wageRates, wageEntries, paymentRecords, counters`.
+- Network Access: MANUAL ACTION REQUIRED — Atlas `0.0.0.0/0` allowlist still needs manual restriction to a trusted `/32` IP.
+
+==================================================
+6. SMOKE-TEST AND WARM-UP RESULTS
+==================================================
+
+- `scripts/smoke.mjs` & `scripts/warmup.mjs`: Updated and ready for local or deployed URLs.
+- Live URL Execution: NOT RUN — no live Render URL or running local server was targeted in this session; all API, E2E, and AI parity/fallback flows were verified via automated Supertest and pytest suites.
+
+==================================================
+7. BACKEND, FRONTEND AND FASTAPI TEST COUNTS
+==================================================
+
+- Backend (`cd backend; npm test`): PASS — **12/12 files, 99/99 tests passed** (verified in `auto`: 182.11s, `USE_TRANSACTIONS=on`: 170.33s, `USE_TRANSACTIONS=off`: 170.27s; no backend runtime modules modified after these runs).
+- Frontend (`cd frontend; npm test`): PASS — **19/19 files, 54/54 tests passed** (23.38s, run after all M9 edits).
+- FastAPI (`cd ai-service; .\.venv\Scripts\python -m pytest -q`): PASS — **11 passed, 1 warning** (golden fixture parity included).
+
+==================================================
+8. BUILD RESULTS
+==================================================
+
+- Frontend Production Build (`cd frontend; npm run build`): PASS — `vite build` transformed 241 modules in 12.80s (`dist/index.html`, `dist/assets/index-BSRz4z5e.css`, `dist/assets/index-CDoFhFeV.js`).
+
+==================================================
+9. SECURITY AUDIT FINDINGS AND FIXES
+==================================================
+
+- `cd backend; npm audit --omit=dev --json` (production dependencies only): 3 total (`1 high`, `2 critical`; 3 additional are dev-only `mongodb-memory-server`/`vitest`). Untouched per no-force-upgrade policy.
+- `cd frontend; npm audit --omit=dev --json` (production dependencies only): 1 total (`1 moderate`; 5 additional are dev-only `vitest`/`vite`). Untouched per no-force-upgrade policy.
+- CSV Formula Injection Hardening (M9.3): Implemented `csvEscape()` in `ReportsPage.jsx` prefixing `=`, `+`, `-`, `@`, `\t`, `\r` with `'`.
+- All RBAC, ARTISAN self-scoping (`/api/me/*`), 5-layer payment protection, and `applyMovement` invariants verified PASS.
+
+==================================================
+10. DEMO WORKFLOW AND RUNBOOK LOCATION
+==================================================
+
+- Concise 11-step Hackathon Demo Runbook, warm-up, smoke-test, and local backup fallback instructions added to `README.md` (Section 9).
+
+==================================================
+11. KNOWN LIMITATIONS AND MANUAL ACTIONS STILL REQUIRED
+==================================================
+
+- MANUAL ACTION REQUIRED: Restrict MongoDB Atlas `0.0.0.0/0` IP allowlist to a trusted `/32` IP before production freeze.
+- MANUAL ACTION REQUIRED: Create/connect the 3 free-tier Render services from `render.yaml`, set secret env vars in Render dashboard (`MONGODB_URI`, `JWT_SECRET`, `CORS_ORIGINS`, `AI_SERVICE_URL`, `AI_INTERNAL_KEY`, `INTERNAL_API_KEY`, `VITE_API_URL`), and run `node scripts/warmup.mjs` + `node scripts/smoke.mjs` against the live URLs.
+- M9.4 (Demand Forecast) was intentionally skipped per prompt guidance to conserve credits and avoid unreliable sparse-data estimates.
+
+==================================================
+12. INCOMPLETE MILESTONE ITEMS
+==================================================
+
+- Live Render cloud deployment verification: NOT RUN (requires external Render account/secrets and explicit user action).
+- M9.4 Forecast: SKIPPED by design per prompt scope ("Skip this enhancement if the available data is inadequate or implementation would consume disproportionate time").

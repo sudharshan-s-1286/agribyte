@@ -1,0 +1,429 @@
+I'll check the current free-tier limits before writing the stack and architecture sections, since the hosting choice depends on them.
+
+# RURAL MANUFACTURING ERP: Technical Blueprint
+
+**Part 2 of 6: Sections 7–11**
+
+Before writing the stack and architecture sections, I checked the current free-tier terms in the providers' own documentation (December 2026). They change several decisions, so I've built them in. I did not verify a few figures, and I say which ones below. Re-check all limits on the day you deploy.
+
+---
+
+## 7. Complete Manufacturing Workflow
+
+### 7.1 The 15-step flow
+
+```mermaid
+flowchart TD
+    A[1. Register customer] --> B[2. Create order DRAFT]
+    B --> C[3. Confirm order]
+    C --> D[4. BOM explosion: required materials]
+    D --> E{5. Available stock >= required?}
+    E -- Yes --> F[Reserve stock: order READY_FOR_PRODUCTION]
+    E -- No --> G[Order AWAITING_MATERIALS: shortage list]
+    G --> H[6. AI Inventory Recommendation: rule-based]
+    H --> I[7. Manager creates Purchase Order]
+    I --> J[8. Storekeeper receives goods: RECEIPT movements]
+    J --> K[Auto-reserve shortage: READY_FOR_PRODUCTION]
+    K --> F
+    F --> L[9. Create production batch + issue materials]
+    L --> M[10. Assign tasks to artisans]
+    M --> N[11. Daily attendance + production entries]
+    N --> O[12. Supervisor verifies entries]
+    O --> P[13. Quality inspection: accepted / rejected / rework]
+    P --> Q{Accepted >= ordered?}
+    Q -- No --> R[Rework or top-up batch] --> N
+    Q -- Yes --> S[14. Wage run: payable qty x rate]
+    S --> T[15. Accountant records payment]
+    T --> U[Order READY_FOR_DELIVERY then COMPLETED]
+```
+
+### 7.2 Step-by-step contract
+
+| # | Actor | Action | Records written | Status change | Stock effect |
+|---|---|---|---|---|---|
+| 1 | Manager | Register customer | `customers` | — | — |
+| 2 | Manager | Create order with lines | `orders` | `DRAFT` | — |
+| 3 | Manager | Confirm order | `orders`, audit log | `CONFIRMED` | — |
+| 4 | System | Explode BOM, compute requirement per material | computed snapshot on order (`materialPlan`) | — | — |
+| 5 | System | Compare with available stock (`onHand − reserved`) | `stockMovements` of type `RESERVE` for what can be reserved | `READY_FOR_PRODUCTION` or `AWAITING_MATERIALS` | `reserved ↑` |
+| 6 | System/AI | Recommend procurement quantities | none (read-only suggestion) | — | — |
+| 7 | Manager | Create PO from the recommendation | `purchaseOrders` | PO `APPROVED` | — |
+| 8 | Storekeeper | Receive PO items | `stockMovements` `RECEIPT`, PO updated | PO `RECEIVED`; order may auto-advance | `onHand ↑`, then `reserved ↑` for the shortage |
+| 9 | Manager | Create batch for an order line; issue materials | `productionBatches`, `stockMovements` `ISSUE` | batch `MATERIAL_ISSUED`; order `IN_PRODUCTION` | `onHand ↓`, `reserved ↓` |
+| 10 | Supervisor | Assign tasks (weaving, dyeing, finishing) | `workAssignments` | batch `IN_PROGRESS` | — |
+| 11 | Supervisor / artisan | Attendance and output entries | `attendanceRecords`, `productionEntries` (`SUBMITTED`) | — | — |
+| 12 | Supervisor | Verify entries | entries → `VERIFIED` | batch `PENDING_QC` when verified qty ≥ batch qty | — |
+| 13 | Inspector | Inspect batch | `qualityInspections`; entries tagged if defect is attributable | order `QUALITY_CHECK`, then `READY_FOR_DELIVERY` | — |
+| 14 | Accountant | Wage run for a period | `wageEntries` (`PENDING`) | — | — |
+| 15 | Accountant | Pay | `paymentRecords`; entries → `PAID` | order `COMPLETED` on delivery | — |
+
+### 7.3 Locked demo numbers (reused in Sections 17–19, 24–25)
+
+**Product:** Handloom Cotton Towel (`TWL-001`).
+
+| Material | Unit | Qty per towel | Wastage % | Required for 100 towels |
+|---|---|---|---|---|
+| Cotton yarn (40s count) | kg | 0.30 | 5 | 0.30 × 100 × 1.05 = **31.5** |
+| Reactive dye | kg | 0.012 | 10 | 0.012 × 100 × 1.10 = **1.32** |
+| Border thread | kg | 0.020 | 5 | 0.020 × 100 × 1.05 = **2.1** |
+| Packaging bag | pc | 1 | 0 | **100** |
+
+**Starting stock and thresholds**
+
+| Material | onHand | reserved | **available** | reorder level | pack size |
+|---|---|---|---|---|---|
+| Cotton yarn | 20 kg | 5 | **15** | 10 | 5 kg |
+| Reactive dye | 3 kg | 0.5 | **2.5** | 2 | 1 kg |
+| Border thread | 4 kg | 1 | **3** | 1 | 0.5 kg |
+| Packaging bag | 60 | 0 | **60** | 20 | 50 |
+
+**Formulas (deterministic):**
+```
+required        = qtyPerUnit × orderQty × (1 + wastage%)
+shortage        = max(0, required − available)
+projectedAfter  = available − required
+status          = SHORTAGE if shortage > 0
+                  BELOW_REORDER if shortage = 0 and projectedAfter < reorderLevel
+                  OK otherwise
+recommendedQty  = ceil( max(0, required + reorderLevel − available) / packSize ) × packSize
+```
+
+| Material | required | shortage | projectedAfter | Status | recommendedQty |
+|---|---|---|---|---|---|
+| Cotton yarn | 31.5 | 16.5 | −16.5 | SHORTAGE | (31.5 + 10 − 15 = 26.5) → **30 kg** |
+| Reactive dye | 1.32 | 0 | 1.18 | BELOW_REORDER | (1.32 + 2 − 2.5 = 0.82) → **1 kg** |
+| Border thread | 2.1 | 0 | 0.9 | BELOW_REORDER | (2.1 + 1 − 3 = 0.1) → **0.5 kg** |
+| Packaging bag | 100 | 40 | −40 | SHORTAGE | (100 + 20 − 60 = 60) → **100 pcs** |
+
+Only shortages block the order. Below-reorder items are suggestions. Supplier lead time is a later enhancement that adjusts `reorderLevel`.
+
+### 7.4 Stock rules (single source of truth: the movement ledger)
+
+| Movement type | `onHand` | `reserved` | When |
+|---|---|---|---|
+| `RECEIPT` | + | 0 | PO goods received |
+| `RESERVE` | 0 | + | Order confirmed or shortage covered |
+| `RESERVATION_RELEASE` | 0 | − | Order cancelled, or qty reduced |
+| `ISSUE` | − | − (if previously reserved) | Materials issued to a batch |
+| `RETURN` | + | 0 | Unused material returned from a batch |
+| `ADJUSTMENT` | ± | 0 | Stock count correction (reason mandatory, manager approval) |
+| `SCRAP` | − | 0 | Wasted or damaged material |
+
+**Invariants** (the tests in Part 5 enforce these): `onHand ≥ 0`, `reserved ≥ 0`, `reserved ≤ onHand`, and `onHand = Σ movement deltas`.
+
+**What happens on rejection.** Rejected finished goods do *not* return raw materials. Units flagged *rework* stay in the batch. Units flagged *scrap* are written off, and any extra material for the replacement is a new `ISSUE` with reason `REWORK` or `TOP_UP`.
+
+### 7.5 Status models
+
+**Batch:** `PLANNED → MATERIAL_ISSUED → IN_PROGRESS → PENDING_QC → (REWORK ↔ PENDING_QC) → QC_PASSED → CLOSED`. `CANCELLED` is allowed only before `MATERIAL_ISSUED`.
+
+**Production entry:** `SUBMITTED → VERIFIED | REJECTED` (a rejected entry carries a reason and can be resubmitted).
+
+**Wage entry:** `PENDING → PAID`. Locked entries cannot be edited.
+
+**Quality-and-wage rule (stated plainly so artisans can understand it):**
+- Payable quantity per production entry = verified quantity minus units from that entry that are currently in **rework** or **scrapped**.
+- The inspector tags a defect to a production entry only when the cause is attributable. Untagged rejects are absorbed by the cluster, not deducted from any artisan.
+- Reworked units that pass re-inspection become payable. Rework labour is not paid twice.
+
+**Worked scenario (carried into Parts 3–5):**
+- Batch of 100 towels. Inspection 1: **98 accepted, 2 rejected** (colour bleed, tagged to entry E-W3 by artisan Meena). The 2 units are marked `REWORK`.
+- Order fulfilment = 98 accepted. Meena's payable qty for that entry is reduced by 2 until rework passes.
+- Inspection 2 (after rework): 2 accepted. Total accepted = **100**, the order moves to `READY_FOR_DELIVERY`, and the 2 held units become payable.
+
+---
+
+## 8. Feature Prioritization (Full)
+
+Effort assumes a team of 3–4 using OpenCode. Hours are *wall-clock builder effort, with AI generation included*.
+
+### A. Essential MVP (target ≈ 17 h of build, leaving a buffer for deployment and debugging)
+
+| ID | Feature | Est. h | Depends on |
+|---|---|---|---|
+| A1 | Project scaffold, env config, health checks, error handler | 1.0 | — |
+| A2 | Auth: login, JWT, RBAC middleware, user CRUD, deactivation | 1.5 | A1 |
+| A3 | Customers, products, BOM CRUD | 1.5 | A2 |
+| A4 | Raw materials, suppliers, stock ledger service (reserve, receive, issue) | 2.0 | A2 |
+| A5 | Orders: lifecycle, BOM explosion, material check, reservation | 2.0 | A3, A4 |
+| A6 | Purchase orders: create from shortage, receive, auto-reserve | 1.5 | A4, A5 |
+| A7 | Production batches, material issue, work assignments | 1.5 | A5, A6 |
+| A8 | Artisans, attendance, production entries, verification | 1.5 | A7 |
+| A9 | Quality inspections, rework, order fulfilment update | 1.0 | A8 |
+| A10 | Wage rates, wage run, payments (idempotent) | 2.0 | A9 |
+| A11 | Dashboard summary endpoint + page | 1.0 | A5–A10 |
+| A12 | Rule-based inventory recommendation (Node deterministic + FastAPI mirror) | 1.0 | A4, A5 |
+| A13 | Insights assistant (fixed tools, deterministic intent router) | 1.0 | A11 |
+| A14 | Seed script (demo data from Section 7.3) | 0.5 | all models |
+| A15 | Frontend core screens (≈12) | 4.0 | parallel with A3–A10 |
+| A16 | Deployment + smoke tests | 1.5 | all |
+
+### B. Enhancements (only after the A-chain passes the end-to-end test)
+
+| ID | Feature | Est. h |
+|---|---|---|
+| B1 | Tamil/English toggle (artisan screens first) | 1.0 |
+| B2 | Offline queue for attendance and production entries (IndexedDB + idempotency keys) | 1.5 |
+| B3 | QR code on batch and scan-to-open | 0.5 |
+| B4 | Demand forecasting endpoint with insufficient-data fallback | 1.5 |
+| B5 | Charts on dashboard and reports; CSV export | 1.0 |
+| B6 | In-app notifications | 1.0 |
+| B7 | Optional LLM phrasing for the assistant (needs paid API key, off by default) | 1.0 |
+| B8 | Audit-log viewer | 0.5 |
+
+### C. Future scope (explicitly not attempted)
+OpenCV defect detection, full offline-first PWA with conflict-resolution UI, SMS/WhatsApp and UPI payment integration, multi-cluster tenancy UI, advances/deductions and attendance-based daily wages, GST invoicing, voice input, supplier lead-time learning.
+
+**Decision rule:** if the A-chain is not demonstrably green end to end by hour 16, nothing from B is started.
+
+---
+
+## 9. Technology Stack and Justification
+
+### 9.1 Decisions
+
+| Layer | Choice | Justification |
+|---|---|---|
+| Frontend language | **JavaScript (ES modules) + JSDoc** | Faster to generate and debug in 24 h, with fewer build failures on free hosts. API mismatches are the real risk, and we handle them with a written contract and Zod schemas (below). Moving to TypeScript is a post-hackathon step. |
+| Frontend | React + Vite, Tailwind, React Router, Axios | As specified. |
+| Server-state | **TanStack Query** (the one extra library) | Caching, retries and loading/error states matter on weak networks. It cuts repeat requests and removes hand-written loading logic. |
+| Charts | Recharts | Small API, good defaults. Loaded only on the dashboard and reports routes. |
+| i18n | react-i18next | Key-based strings from day one, so Tamil is a translation task and not a refactor. |
+| Offline (ENH) | idb-keyval (IndexedDB) | Tiny. Used only for the queue. |
+| QR (ENH) | qrcode.react | Generated client-side, so nothing is stored on a server filesystem. |
+| Backend | Node.js (current LTS, pinned via `.nvmrc`) + Express, ES modules | As specified. |
+| Validation | **Zod** at every route | One schema per endpoint, reused to document the contract. |
+| Auth | jsonwebtoken + **bcryptjs** | bcryptjs is pure JavaScript, which avoids native-compile failures on build hosts. |
+| Security middleware | helmet, cors, express-rate-limit, express-mongo-sanitize | Standard baseline. |
+| Logging | pino (JSON logs) + request ID | Readable in host log viewers. |
+| Database | MongoDB Atlas + Mongoose | As specified. |
+| AI service | Python + FastAPI + pandas + numpy | **No scikit-learn or statsmodels for the MVP.** Forecasting uses small hand-written methods (moving average, seasonal naive, simple exponential smoothing). This keeps the image small and install fast on a constrained free instance, and a trained model is not justified by realistic data volume. |
+| Tests | Vitest (frontend), Jest/Vitest + Supertest (backend), `mongodb-memory-server` replica-set mode, pytest | Replica-set mode is needed to test transactions. |
+| Source control | Git + GitHub, trunk-based with short feature branches | Fewer merge conflicts. |
+
+**Why a modular monolith (not microservices).** In 24 hours, the inventory, order, production and wage modules share transactions. For example, issuing materials changes stock *and* batch state together. Splitting them would force distributed consistency for no benefit. The only separate service is Python, because the analytics libraries live there, and it is stateless and optional.
+
+### 9.2 Free-tier reality check (verified December 2026)
+
+These facts directly drive the architecture:
+
+**Render (backend and Python)**
+- A free web service is spun down after 15 minutes with no incoming traffic, and that covers both HTTP requests and WebSocket messages.
+- Waking a spun-down service can take up to a minute, during which a browser page load simply hangs.
+- Free instance hours are limited per workspace: 750 hours per calendar month, shared across all free web services. Once they are used up, Render suspends every free web service until the next month starts.
+- The filesystem is ephemeral, so anything written to disk is lost on redeploy, restart or spin-down, and Render may restart a free service at any time.
+- Free web services cannot receive private network traffic.
+
+**MongoDB Atlas (database)**
+- Free clusters allow up to 512 MB of storage including indexes, 100 total read/write operations per second, and 500 concurrent connections.
+- Operations beyond the per-second limit are queued behind a cooldown, so they can wait more than a second.
+- Data transfer is capped at 10 GB in and 10 GB out per rolling seven-day period.
+- In-memory sort is limited to 32 MB, and server-side JavaScript such as `$where` and map-reduce is unsupported.
+- Atlas may deactivate idle free clusters.
+
+**Vercel Hobby (alternative frontend host)**
+- Hobby teams are restricted to non-commercial personal use.
+
+**Hugging Face Spaces (many older tutorials suggest it for FastAPI)**
+- Creating a Docker or Gradio Space that runs on compute now requires a paid plan (static Spaces are free). **Do not plan on it as a free Python host.**
+
+**What I did not verify:** the exact free-instance RAM on Render (commonly quoted as 512 MB, but I did not confirm it in official docs), Render's static-site bandwidth numbers, and whether the Atlas free cluster supports multi-document transactions in your region. The deployment smoke test (Part 4) runs a real transaction to settle that last point.
+
+### 9.3 Consequences for the design (decisions, not options)
+
+| Constraint | Decision |
+|---|---|
+| Two free Render services would use ~2 × 730 h/month if kept awake | Do **not** run 24/7 keep-alive pings on both. Pinging is allowed only in a time-boxed window before and during judging. A bigger risk is an always-on pinger exhausting the shared 750 hours. |
+| Cold start can chain: Node (~1 min) then FastAPI (~1 min) | The React app shows a "Waking the server…" state and calls `GET /api/health` on load. A warm-up script hits both `/health` endpoints 10 minutes before the demo. FastAPI is called lazily, so it never blocks a core page. |
+| No private networking on free tier | Node calls FastAPI over its **public HTTPS URL**, protected by a shared secret header (`X-Internal-Key`). FastAPI disables browser CORS entirely, since only Node calls it. |
+| Ephemeral disk | No uploads, no SQLite, no local files. QR codes and CSV exports are generated on the fly. |
+| 100 ops/sec on Atlas | Dashboard uses **one aggregation endpoint**, cached in memory for 30 s. No N+1 queries (use `populate` sparingly and `$lookup` or batched `$in`). The seed script uses `insertMany`. Mongoose `maxPoolSize: 10`. |
+| 32 MB sort and no `$where` | Every sorted field is indexed. No server-side JS in queries. |
+| Idle cluster deactivation | Day before the demo: open Atlas, confirm the cluster is running, and run the seed/verify script. |
+| Hobby is non-commercial | Frontend goes on a **Render Static Site** (one provider, one `render.yaml`). Vercel Hobby stays an acceptable alternative for the hackathon only. If the cluster uses the product for real operations, move to a plan that allows commercial use. |
+
+---
+
+## 10. High-Level System Architecture
+
+### 10.1 Logical architecture
+
+```mermaid
+flowchart LR
+    subgraph Client[Browser: phone or laptop]
+        UI[React SPA<br/>Tailwind, Router, TanStack Query]
+        OFF[(IndexedDB queue<br/>ENH)]
+        UI --- OFF
+    end
+
+    subgraph Render1[Render Static Site]
+        STATIC[Built SPA assets]
+    end
+
+    subgraph Render2[Render Web Service: Node API]
+        API[Express modular monolith<br/>auth, RBAC, validation, services]
+        FB[Deterministic fallback<br/>calculations in Node]
+    end
+
+    subgraph Render3[Render Web Service: AI]
+        AI[FastAPI<br/>inventory, forecast, summaries]
+    end
+
+    DB[(MongoDB Atlas<br/>free cluster)]
+
+    UI -->|HTTPS REST + JWT| API
+    STATIC --> UI
+    API -->|Mongoose| DB
+    API -->|HTTPS + X-Internal-Key<br/>3 s timeout| AI
+    AI -.->|reads only the payload<br/>Node sends| API
+    API -.-> FB
+```
+
+### 10.2 Key architectural decisions
+
+1. **Single source of truth is Node.** FastAPI has **no database connection**. Node gathers the data (stock, BOM, order history) and sends it in the request body. This avoids a second DB credential, avoids Atlas connection and ops-rate pressure from a second service, and lets us unit-test the AI service with plain JSON.
+2. **Critical logic runs in Node.** Shortage calculation, stock updates and wages are deterministic Node services. FastAPI *mirrors* the inventory calculation and adds forecasting and summaries.
+3. **Auth is enforced at Node only.** Every request passes `authenticate → authorize(roles) → validate → controller`. FastAPI trusts only requests with the shared key.
+4. **Graceful degradation.** The AI endpoint wrapper uses a 3 s timeout and falls back to the Node implementation. The response carries `source: "node-fallback"` or `source: "ai-service"` so the UI shows which one answered. This also means we never claim an AI result that did not come from the AI service.
+
+### 10.3 How the pieces communicate
+
+| From → To | Protocol | Details |
+|---|---|---|
+| React → Express | HTTPS JSON | Axios instance with base URL from `VITE_API_URL`, `Authorization: Bearer <jwt>`, response interceptor for 401 (redirect to login) and network errors (toast + retry via TanStack Query) |
+| Express → MongoDB | Mongoose over TLS | Single connection at boot, `maxPoolSize: 10`, `serverSelectionTimeoutMS: 8000` |
+| Express → FastAPI | HTTPS JSON | `X-Internal-Key`, 3 s timeout, one retry on network error, circuit-breaker flag after 3 consecutive failures (skip AI for 60 s) |
+| FastAPI → Express | none | Stateless: input in, output out |
+| AI result → dashboard | via Express | `GET /api/ai/...` returns `{ data, meta: { source, generatedAt } }` |
+
+### 10.4 Data-flow overview
+
+```mermaid
+flowchart TD
+    O[Orders] -->|lines + BOM| M[Material plan]
+    M -->|reserve / shortage| I[Inventory ledger]
+    I -->|shortage| P[Purchase orders]
+    P -->|receipt| I
+    O -->|release| B[Production batches]
+    I -->|issue| B
+    B --> W[Work assignments]
+    W --> E[Production entries + attendance]
+    E -->|verified| Q[Quality inspections]
+    Q -->|accepted qty| O
+    Q -->|payable qty| G[Wage entries]
+    G --> Y[Payments]
+    O & I & B & Q & G & Y --> D[Dashboard + reports + AI insights]
+```
+
+---
+
+## 11. Detailed Component Architecture
+
+### 11.1 Backend (Node/Express modular monolith)
+
+**Request pipeline:**
+```
+request → requestId → helmet/cors → rateLimit → json(limit 100kb) → mongoSanitize
+        → authenticate (verify JWT, load user, check ACTIVE)
+        → authorize(roles) → validate(zodSchema) → idempotency(optional)
+        → controller (thin) → service (business rules) → model (Mongoose)
+        → response envelope  →  errorHandler (central)
+```
+
+**Module rule (prevents spaghetti and file conflicts):** each module owns `routes`, `controller`, `service`, `validator`, `model`. Modules call each other **only through services**, never by importing another module's model.
+
+| Module | Owns | Exposes to other modules |
+|---|---|---|
+| `auth` | users, tokens | `getUserById` |
+| `masterdata` | customers, products, BOM, suppliers, rawMaterials | `explodeBom(productId, qty)` |
+| `inventory` | stockMovements, stock counters | `reserve`, `releaseReservation`, `receive`, `issueToBatch`, `getAvailability` |
+| `orders` | orders, material plan | `confirmOrder`, `markProgress(orderId, acceptedQty)` |
+| `procurement` | purchaseOrders | `createFromShortage`, `receivePO` |
+| `production` | batches, assignments, entries | `createBatch`, `verifyEntry` |
+| `workforce` | artisans, attendance | `markAttendance` |
+| `quality` | inspections | `recordInspection` (calls `orders.markProgress` and updates entry payable qty) |
+| `wages` | wageRates, wageEntries, paymentRecords | `runWages`, `recordPayment` |
+| `reports`, `dashboard`, `notifications`, `audit` | read-side | — |
+| `ai` | AI client and fallbacks | `recommendInventory`, `forecast`, `ask` |
+
+**Cross-cutting services:**
+- `withTransaction(fn)`: runs `fn(session)` in a Mongo transaction when the deployment supports it. Otherwise it runs sequentially and relies on the atomic conditional updates plus idempotency (Part 3, Section 12).
+- `auditService.log(actor, action, entity, before, after)`: called from every state transition.
+- `AppError(code, httpStatus, message, details)`: the only thrown error type for expected failures.
+
+**Standard response envelope**
+```json
+{ "success": true, "data": { }, "meta": { "page": 1, "limit": 20, "total": 134 } }
+{ "success": false, "error": { "code": "INSUFFICIENT_STOCK", "message": "Cotton yarn: need 31.5 kg, available 15 kg", "details": [] } }
+```
+
+### 11.2 Sequence: "Check materials" (the core integration)
+
+```mermaid
+sequenceDiagram
+    participant UI as React
+    participant API as Express
+    participant INV as inventoryService
+    participant MD as masterdataService
+    participant DB as MongoDB
+    UI->>API: POST /api/orders/:id/check-materials (JWT)
+    API->>API: authenticate, authorize(MANAGER), validate
+    API->>DB: load order lines
+    API->>MD: explodeBom(product, qty) per line
+    MD->>DB: load BOM lines
+    API->>INV: getAvailability(materialIds)
+    INV->>DB: onHand, reserved
+    API->>API: compute required, shortage, status
+    API-->>UI: 200 { plan[], summary, recommendation(source) }
+    Note over API: Read-only. Reservation happens at<br/>POST /orders/:id/confirm
+```
+
+Checking is **read-only** and confirming is a separate **write**. This keeps "what-if" checks from changing stock.
+
+### 11.3 Frontend architecture
+
+```
+App
+ ├─ AuthProvider (token, user, role; persisted in localStorage)
+ ├─ QueryClientProvider (retry: 2, staleTime tuned per query)
+ ├─ I18nProvider
+ └─ Router
+     ├─ /login
+     └─ <ProtectedRoute roles=[…]> inside <AppLayout> (sidebar + header + outlet)
+```
+
+- **Route guard:** `ProtectedRoute` reads the user role and redirects to `/login` or a 403 page. The sidebar renders only the links a role may use. **The server remains the authority;** hiding menu items is usability, not security.
+- **Role home pages:** Manager → dashboard; Storekeeper → inventory; Supervisor → today's batches; Inspector → inspection queue; Accountant → wages; Artisan → "My work" (mobile-first).
+- **Data layer:** one `api/` module per backend module, hooks per resource (`useOrders`, `useStock`), and shared `DataTable`, `StatusBadge`, `FormField`, `EmptyState`, `ErrorState`, `Skeleton` components.
+- **Low-bandwidth rules:** route-level `React.lazy`, Recharts only on dashboard/report routes, paginated tables (20 rows), no web-font downloads (system font stack), no large images.
+
+### 11.4 Python AI service (FastAPI)
+
+```
+POST /v1/inventory/recommend   (deterministic mirror of the Node formula)
+POST /v1/demand/forecast       (method auto-selected by history length)
+POST /v1/insights/summarize    (turns tool results into a structured summary)
+GET  /health
+```
+All endpoints require `X-Internal-Key`. The request body contains **all the data** needed. Each response includes `method`, `isMachineLearning` (boolean), `inputsUsed`, and `warnings`. The full algorithms are in Part 3, Section 17.
+
+### 11.5 Error and failure handling
+
+| Failure | Behaviour |
+|---|---|
+| Validation error | 422 with field-level `details` |
+| Auth missing, invalid or deactivated | 401 (frontend redirects to login) |
+| Role not permitted | 403 |
+| Business-rule violation (insufficient stock, duplicate payment) | 409 with a specific `code` |
+| Atlas slow or throttled | Request timeouts return 503 with `Retry-After`; TanStack Query retries once |
+| FastAPI timeout or down | Node fallback; the response says `source: "node-fallback"` |
+| Node asleep on first request | UI shows "Waking the server…" and retries with backoff |
+| Unhandled exception | Central handler logs with request ID and returns a generic 500 (no stack trace in production) |
+
+---
+
+**End of Part 2.**
+
+**Part 3 (next)** covers Section 12 (full database schema: all 21 collections with fields, JSON examples, indexes, validation, and the atomic-update, transaction and idempotency design), Section 13 (complete API specification), and Section 14 (frontend screens). It will be long, so it may split into 3a and 3b.
+
+Reply **"continue"** when you're ready.

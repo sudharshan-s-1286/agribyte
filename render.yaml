@@ -1,0 +1,74 @@
+# AgriByte deployment preparation (M8). Three-service free-tier topology:
+#   - agribyte-web (Render Static Site, React + Vite)
+#   - agribyte-api (Render Free Web Service, Node/Express)
+#   - agribyte-ai  (Render Free Web Service, Python FastAPI, no MongoDB)
+#   - MongoDB Atlas M0 (`erp` database)
+# Nothing is auto-deployed from this file without explicit user action in Render.
+
+services:
+  # --------------------------- Node API ------------------------------------
+  - type: web
+    name: agribyte-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    region: singapore
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      - key: USE_TRANSACTIONS
+        value: auto
+      - key: LOG_LEVEL
+        value: info
+      - key: MONGODB_URI
+        sync: false       # Atlas connection string ending in /erp?retryWrites=true&w=majority
+      - key: JWT_SECRET
+        sync: false       # >=32 random bytes
+      - key: CORS_ORIGINS
+        sync: false       # exact https://<agribyte-web>.onrender.com (no wildcard, no trailing slash)
+      - key: AI_SERVICE_URL
+        sync: false       # https://<agribyte-ai>.onrender.com
+      - key: AI_INTERNAL_KEY
+        sync: false       # shared secret matching agribyte-ai INTERNAL_API_KEY
+
+  # --------------------------- FastAPI AI Service (Optional) ---------------
+  - type: web
+    name: agribyte-ai
+    runtime: python
+    plan: free
+    rootDir: ai-service
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: LOG_LEVEL
+        value: info
+      - key: INTERNAL_API_KEY
+        sync: false       # shared secret matching agribyte-api AI_INTERNAL_KEY
+
+  # --------------------------- Frontend (Render Static Site) -----------------
+  - type: web
+    name: agribyte-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        sync: false       # https://<agribyte-api>.onrender.com/api (no secrets)
+
+# --------------------------- Atlas & Demo Checklist (manual) ----------------
+# 1. Atlas M0 `erp` DB; restrict 0.0.0.0/0 allowlist to trusted /32 IP when possible.
+# 2. From laptop (with MONGODB_URI + SEED_DEFAULT_PASSWORD): cd backend; npm run db:indexes; npm run seed:users
+# 3. Warm up 10 min before demo: node scripts/warmup.mjs <apiUrl> <aiUrl>
+# 4. Verify live deployment: node scripts/smoke.mjs <apiUrl> <webUrl> <aiUrl>
