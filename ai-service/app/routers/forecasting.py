@@ -5,7 +5,11 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from app.config import Settings
-from app.dependencies import get_app_settings, get_forecasting_service
+from app.dependencies import (
+    get_app_settings,
+    get_forecasting_service,
+    verify_internal_api_key,
+)
 from app.schemas.forecasting import (
     DemandForecastRequest,
     DemandForecastResponse,
@@ -30,6 +34,7 @@ router = APIRouter(
     "/status",
     response_model=ForecastingStatusResponse,
     summary="Get demand forecasting module readiness status",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 def get_forecasting_status(
     forecasting_service: DemandForecastingService = Depends(get_forecasting_service),
@@ -42,6 +47,7 @@ def get_forecasting_status(
     "/demand",
     response_model=DemandForecastResponse,
     summary="Forecast future product demand from historical sales/order data",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 def forecast_product_demand(
     payload: DemandForecastRequest,
@@ -64,7 +70,7 @@ def forecast_product_demand(
         )
     except ForecastValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
     except ForecastExpressAuthError as exc:

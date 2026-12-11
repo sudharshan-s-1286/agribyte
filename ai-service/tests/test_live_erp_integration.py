@@ -346,7 +346,9 @@ def test_chatbot_live_erp_and_combined_endpoints(tmp_path: Path) -> None:
     client = TestClient(app)
 
     # Check registered tools introspection endpoint
-    tools_resp = client.get("/api/v1/chatbot/tools")
+    tools_resp = client.get(
+        "/api/v1/chatbot/tools", headers={"X-Internal-API-Key": "express-internal-key"}
+    )
     assert tools_resp.status_code == 200
     tools_json = tools_resp.json()
     assert tools_json["express_configured"] is True

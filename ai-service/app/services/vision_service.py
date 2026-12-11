@@ -218,7 +218,7 @@ class FabricDefectVisionService:
             "architecture": self.architecture_name,
             "task": self.task_name,
             "classes": self._get_class_names(),
-            "device": self.resolve_device(),
+            "device": (self._settings.fabric_defect_device or "auto").strip().lower() or "auto",
             "human_review_required": True,
             "message": msg,
         }

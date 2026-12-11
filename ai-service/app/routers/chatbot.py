@@ -69,6 +69,7 @@ def get_chatbot_status() -> ChatbotStatusResponse:
     "/tools",
     response_model=ErpToolsListResponse,
     summary="List registered read-only live ERP query tools",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 def list_registered_tools(
     settings: Settings = Depends(get_app_settings),
@@ -86,6 +87,7 @@ def list_registered_tools(
     "/llm-health",
     response_model=LlmHealthResponse,
     summary="Temporary diagnostic check for configured LLM provider connectivity",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 def check_llm_health(
     settings: Settings = Depends(get_app_settings),

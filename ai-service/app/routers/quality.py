@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from fastapi.responses import JSONResponse
 
 from app.config import Settings
-from app.dependencies import get_app_settings, get_vision_service
+from app.dependencies import get_app_settings, get_vision_service, verify_internal_api_key
 from app.schemas.quality import (
     BoundingBoxSchema,
     DefectDetectionSchema,
@@ -46,6 +46,7 @@ def get_quality_status() -> QualityStatusResponse:
     "/model-status",
     response_model=QualityModelStatusResponse,
     summary="Get Phase 4 fabric defect segmentation model readiness",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 def get_quality_model_status(
     vision_service: FabricDefectVisionService = Depends(get_vision_service),
@@ -58,6 +59,7 @@ def get_quality_model_status(
     "/inspect",
     response_model=QualityInspectResponse,
     summary="Inspect a fabric image for defects (assistant output only)",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 async def inspect_fabric_image(
     file: UploadFile = File(...),
@@ -99,7 +101,7 @@ async def inspect_fabric_image(
         )
     except ImageTooLargeError as exc:
         raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=str(exc),
         ) from exc
     except ImageValidationError as exc:

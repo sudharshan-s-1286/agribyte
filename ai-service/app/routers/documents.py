@@ -60,7 +60,7 @@ async def ingest_document(
         outcome = rag_service.ingest_document(filename=filename, content=content)
     except DocumentTooLargeError as exc:
         raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=str(exc),
         ) from exc
     except (DocumentValidationError, DocumentExtractionError) as exc:

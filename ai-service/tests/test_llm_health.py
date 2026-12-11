@@ -24,6 +24,7 @@ def _build_client_with_provider(
 ) -> TestClient:
     settings = Settings(
         _env_file=None,
+        internal_api_key="test-internal-key",
         llm_provider="openai_compatible" if provider.is_configured else "none",
         llm_api_base_url=GEMINI_BASE_URL,
         llm_api_key="mock-secret-key" if provider.is_configured else "",
@@ -31,7 +32,7 @@ def _build_client_with_provider(
     )
     app = create_app(settings)
     app.state.llm_provider = provider
-    return TestClient(app)
+    return TestClient(app, headers={"X-Internal-API-Key": "test-internal-key"})
 
 
 def test_settings_loads_project_env_regardless_of_cwd(

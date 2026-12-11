@@ -123,7 +123,7 @@ def _build_phase6_test_app(
 
     app = create_app(settings)
     app.state.rag_service = rag_service
-    return TestClient(app), captured_llm_requests
+    return TestClient(app, headers={"X-Internal-API-Key": internal_api_key}), captured_llm_requests
 
 
 @pytest.mark.parametrize(
@@ -188,7 +188,6 @@ def test_all_six_erp_tools_succeed_via_chatbot_ask(
         "/api/v1/chatbot/ask",
         headers={
             "Authorization": "Bearer user-jwt-abc",
-            "X-Internal-API-Key": "untrusted-client-spoof-attempt",
         },
         json={"question": question},
     )

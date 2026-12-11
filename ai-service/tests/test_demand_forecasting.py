@@ -61,7 +61,7 @@ def _daily_records(
 
 def test_moving_average_and_weighted_moving_average_math() -> None:
     """Moving Average and Weighted Moving Average must compute exact deterministic forecasts."""
-    client = TestClient(create_app(Settings(_env_file=None)))
+    client = TestClient(create_app(Settings(_env_file=None, internal_api_key="test-internal-key")), headers={"X-Internal-API-Key": "test-internal-key"})
     # History with 8 points so rolling residuals >= 4 and uncertainty bounds are defensible
     history = _monthly_records([10, 12, 14, 16, 18, 20, 22, 24])
 
@@ -113,7 +113,7 @@ def test_moving_average_and_weighted_moving_average_math() -> None:
 
 def test_seasonal_naive_weekly_and_monthly_aggregation() -> None:
     """Seasonal Naive must repeat seasonal cycles and support weekly/monthly aggregation."""
-    client = TestClient(create_app(Settings(_env_file=None)))
+    client = TestClient(create_app(Settings(_env_file=None, internal_api_key="test-internal-key")), headers={"X-Internal-API-Key": "test-internal-key"})
     # 8 weekly observations (2 complete 4-week cycles)
     weekly_data = []
     start = date(2026, 1, 5)  # Monday
@@ -147,7 +147,7 @@ def test_seasonal_naive_weekly_and_monthly_aggregation() -> None:
 
 def test_holt_winters_and_negative_prediction_clipping() -> None:
     """Holt-Winters must fit seasonal+trend series and clip negative extrapolations to 0.0."""
-    client = TestClient(create_app(Settings(_env_file=None)))
+    client = TestClient(create_app(Settings(_env_file=None, internal_api_key="test-internal-key")), headers={"X-Internal-API-Key": "test-internal-key"})
     # 24 monthly points (2 complete 12-month cycles) with clear seasonal peaks + upward trend
     base_season = [20, 22, 25, 30, 40, 50, 45, 35, 28, 60, 75, 40]
     series = [float(v + idx * 1.5) for idx, v in enumerate(base_season * 2)]
@@ -196,7 +196,7 @@ def test_holt_winters_and_negative_prediction_clipping() -> None:
 
 def test_insufficient_data_and_missing_holt_winters_dependency_safeguards() -> None:
     """Insufficient history must return insufficient_data cleanly without fabricating predictions."""
-    client = TestClient(create_app(Settings(_env_file=None)))
+    client = TestClient(create_app(Settings(_env_file=None, internal_api_key="test-internal-key")), headers={"X-Internal-API-Key": "test-internal-key"})
 
     # Too few observations for any forecast (< 3)
     too_short = client.post(
@@ -258,7 +258,7 @@ def test_insufficient_data_and_missing_holt_winters_dependency_safeguards() -> N
 
 def test_missing_periods_duplicates_negative_invalid_zero_and_horizon_validation() -> None:
     """Validate missing period rules, duplicate periods, negative quantities, zero history, and bounds."""
-    client = TestClient(create_app(Settings(_env_file=None)))
+    client = TestClient(create_app(Settings(_env_file=None, internal_api_key="test-internal-key")), headers={"X-Internal-API-Key": "test-internal-key"})
 
     # Missing period (Feb skipped): must NOT silently fill zero when missing_periods_as_zero=False
     gap_records = [
@@ -375,7 +375,7 @@ def test_missing_periods_duplicates_negative_invalid_zero_and_horizon_validation
 def test_forecast_status_and_express_history_integration_paths() -> None:
     """Verify GET /api/v1/forecast/status, unconfigured 503, and mocked Express fetch."""
     # Unconfigured Express endpoint -> 503 express_unavailable when historical_records omitted
-    unconf_client = TestClient(create_app(Settings(_env_file=None)))
+    unconf_client = TestClient(create_app(Settings(_env_file=None, internal_api_key="test-internal-key")), headers={"X-Internal-API-Key": "test-internal-key"})
     status_resp = unconf_client.get("/api/v1/forecast/status")
     assert status_resp.status_code == 200
     status_data = status_resp.json()
@@ -425,7 +425,7 @@ def test_forecast_status_and_express_history_integration_paths() -> None:
             settings=settings,
         ),
     )
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Internal-API-Key": "service-secret"})
 
     assert client.get("/api/v1/forecast/status").json()["express_history_configured"] is True
 

@@ -77,10 +77,11 @@ def test_missing_checkpoint_returns_clear_unavailable_response(tmp_path: Path) -
     missing_ckpt = tmp_path / "nonexistent_best.pt"
     settings = Settings(
         _env_file=None,
+        internal_api_key="test-internal-key",
         fabric_defect_model_path=str(missing_ckpt),
     )
     app = create_app(settings)
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Internal-API-Key": "test-internal-key"})
 
     status_resp = client.get("/api/v1/quality/model-status")
     assert status_resp.status_code == 200
@@ -168,6 +169,7 @@ def test_valid_image_prediction_and_schema(tmp_path: Path) -> None:
 
     settings = Settings(
         _env_file=None,
+        internal_api_key="test-internal-key",
         fabric_defect_model_path=str(ckpt),
         fabric_defect_device="cpu",
     )
@@ -176,7 +178,7 @@ def test_valid_image_prediction_and_schema(tmp_path: Path) -> None:
         settings=settings,
         model_loader=lambda _: fake_model,
     )
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Internal-API-Key": "test-internal-key"})
 
     resp = client.post(
         "/api/v1/quality/inspect?confidence=0.35",
@@ -214,6 +216,7 @@ def test_invalid_empty_corrupt_and_oversized_image_uploads(tmp_path: Path) -> No
 
     settings = Settings(
         _env_file=None,
+        internal_api_key="test-internal-key",
         fabric_defect_model_path=str(ckpt),
         max_quality_image_size_mb=1,
     )
@@ -223,7 +226,7 @@ def test_invalid_empty_corrupt_and_oversized_image_uploads(tmp_path: Path) -> No
         model_loader=lambda _: _FakeYoloModel(),
         max_image_size_bytes=512,
     )
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Internal-API-Key": "test-internal-key"})
 
     # Unsupported extension
     bad_ext = client.post(
