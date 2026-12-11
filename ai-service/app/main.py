@@ -17,14 +17,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import __version__
-from .config import get_settings
+from .config import Settings, get_settings
 from .routers.health import router as health_router
 from .routers.internal import router as internal_router
 from .routers.inventory import router as inventory_router
+from .routers import chatbot, documents, quality
+from .services.llm_service import create_llm_provider
+from .services.rag_service import build_rag_service
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level.upper(), format="%(levelname)s %(name)s %(message)s")
 
     app = FastAPI(
@@ -34,10 +37,18 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
+    app.state.settings = settings
+    app.state.rag_service = build_rag_service(
+        settings,
+        llm_provider=create_llm_provider(settings),
+    )
 
     app.include_router(health_router)
     app.include_router(internal_router)
     app.include_router(inventory_router)
+    app.include_router(chatbot.router)
+    app.include_router(documents.router)
+    app.include_router(quality.router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:

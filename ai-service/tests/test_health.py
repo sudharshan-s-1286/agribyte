@@ -75,5 +75,5 @@ def test_no_mongodb_connection() -> None:
     # The service has no database configuration at all.
     import app.config as config
 
-    settings_fields = set(config.Settings.__dataclass_fields__.keys())
+    settings_fields = set(config.Settings.model_fields.keys())
     assert not any("mongo" in field.lower() or "database" in field.lower() for field in settings_fields)
