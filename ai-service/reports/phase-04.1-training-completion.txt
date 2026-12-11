@@ -1,0 +1,63 @@
+PHASE 4.1 TRAINING COMPLETION REPORT — IMPROVED FABRIC DEFECT MODELS
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-11
+
+========================================================================
+1. HARDWARE & ENVIRONMENT VERIFIED BEFORE TRAINING
+========================================================================
+Local Windows PC Hardware:
+  - GPU: NVIDIA GeForce RTX 3050 Laptop GPU (4,096 MiB / 4.0 GB VRAM, Driver 610.47, CUDA 13.3 UMD)
+  - PyTorch (unchanged): 2.11.0+cu128 (torch.cuda.is_available() == True)
+  - CPU: AMD Ryzen 5 5600H (12 logical cores)
+  - System RAM: 15.4 GB total (5.74 GB available before training)
+  - GPU Baseline Telemetry: 49°C, 0 MiB / 4,096 MiB VRAM
+
+Colab GPU Used for Experiment B (after user switched Experiment B to Google Colab):
+  - GPU: NVIDIA Tesla T4 (14,913 MiB / ~15 GB VRAM)
+  - PyTorch in Colab: 2.14.1+cu130, Python 3.13.18, Ultralytics 8.4.233
+  - All final local validation/test evaluation and inference speed checks were executed on the local RTX 3050 GPU.
+
+Dataset & Split Verified (Unmodified E:\fabric -> data/processed/fabric_defect/):
+  - Total: 2,407 JPEG RGB images, 2,502 YOLO polygon segmentation masks, 4 classes
+  - Leak-free base-stem grouped split (seed=42):
+    - train: 1,688 images (1,502 unique stems, 429 background)
+    - valid:   360 images (  347 unique stems,  92 background)
+    - test :   359 images (  341 unique stems,  92 background)
+
+========================================================================
+2. SEQUENTIAL EXPERIMENTS & PRESERVED CHECKPOINTS
+========================================================================
+Original Baseline (Preserved Untouched):
+  - Checkpoint: app/models/fabric_defect/best.pt (6,015,396 bytes — NOT overwritten)
+  - Architecture: YOLO11n-seg | 30 epochs | batch=8 | 1,204.60s on RTX 3050
+
+Experiment A — Local RTX 3050 GPU (YOLO11n-seg, Continued Training):
+  - Script: training/run_phase41_experiments.py --step exp_a
+  - Initialized from: app/models/fabric_defect/best.pt (30 prior epochs)
+  - Epochs Completed: 70 new epochs (100 cumulative epochs; early stopping patience=20)
+  - Batch Size: 8 (auto fallback [8, 4, 2] ready; 0 OOM events)
+  - Optimizer & LR: AdamW, lr0=0.001, cos_lr=True, lrf=0.01, amp=True, seed=42, imgsz=640
+  - Training Time: 2,632.79s (~43m 53s) on local RTX 3050
+  - Peak PyTorch Allocated VRAM: 1,396.22 MB (system nvidia-smi observed 48°C–74°C, ~1.78 GiB)
+  - Checkpoint Directory: app/models/fabric_defect/exp_a_yolo11n_seg/best.pt
+
+Experiment B (Initial Local Attempt -> Interrupted, Then Completed on Colab T4):
+  - Local RTX 3050 attempt (training/run_phase41_experiments.py --step exp_b, batch=4) ran cleanly through epoch 26/100 (1,907 MiB / 4,096 MiB VRAM, 86°C–87°C, 3.26–4.34 GB RAM free) before being canceled when the user switched to Google Colab.
+  - Colab T4 Run (training/fabric_defect_colab.ipynb):
+    - Architecture: YOLO11s-seg (113 fused layers, 10,068,364 params, 32.9 GFLOPs)
+    - Initialized from: pretrained yolo11s-seg.pt
+    - Epochs Completed: 100 / 100 (patience=25, batch=16, imgsz=640, AdamW, lr0=0.0015, cos_lr=True, amp=True, seed=42)
+    - Training Time: 3,547.01s (~59m 07s) on Tesla T4
+    - Imported Checkpoint: app/models/fabric_defect/exp_b_yolo11s_seg/best.pt (20,625,738 bytes)
+
+========================================================================
+3. SELECTED WINNING MODEL & FASTAPI INTEGRATION
+========================================================================
+- Winner Selected (by Validation mAP50, mAP50-95 & practical inference latency):
+  app/models/fabric_defect/exp_b_yolo11s_seg/best.pt (YOLO11s-seg, 100 epochs)
+- Local RTX 3050 Post-Test Telemetry: 58°C, 119 MiB / 4,096 MiB VRAM, 4.07 GB RAM free
+- Local RTX 3050 Inference Speed (test set): 1.01 ms preprocess + 13.98 ms inference + 1.51 ms postprocess (~16.5 ms / image)
+- Updated FastAPI default FABRIC_DEFECT_MODEL_PATH in app/config.py and .env.example to:
+  app/models/fabric_defect/exp_b_yolo11s_seg/best.pt
+- Original baseline app/models/fabric_defect/best.pt remains preserved untouched.
+- Chatbot, Document RAG, Gemini, ERP tools, and human-in-the-loop quality review policy remain unchanged.

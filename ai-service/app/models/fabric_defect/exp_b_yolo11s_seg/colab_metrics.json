@@ -1,0 +1,149 @@
+{
+  "architecture": "YOLO11s-seg",
+  "gpu": "Tesla T4",
+  "training_duration_seconds": 3547.01,
+  "validation": {
+    "box": {
+      "precision": 0.4581,
+      "recall": 0.3475,
+      "map50": 0.3294,
+      "map50_95": 0.1571,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.4261,
+          "recall": 0.2574,
+          "map50": 0.1837,
+          "map50_95": 0.0776
+        },
+        "hole Defect": {
+          "precision": 0.496,
+          "recall": 0.4588,
+          "map50": 0.4541,
+          "map50_95": 0.201
+        },
+        "missing yarn Defect": {
+          "precision": 0.3825,
+          "recall": 0.2439,
+          "map50": 0.2586,
+          "map50_95": 0.11
+        },
+        "stain Defect": {
+          "precision": 0.5276,
+          "recall": 0.43,
+          "map50": 0.4212,
+          "map50_95": 0.2398
+        }
+      }
+    },
+    "mask": {
+      "precision": 0.4668,
+      "recall": 0.3522,
+      "map50": 0.3242,
+      "map50_95": 0.1262,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.3173,
+          "recall": 0.1881,
+          "map50": 0.0819,
+          "map50_95": 0.0209
+        },
+        "hole Defect": {
+          "precision": 0.5293,
+          "recall": 0.4824,
+          "map50": 0.4917,
+          "map50_95": 0.1797
+        },
+        "missing yarn Defect": {
+          "precision": 0.4339,
+          "recall": 0.2683,
+          "map50": 0.2614,
+          "map50_95": 0.0779
+        },
+        "stain Defect": {
+          "precision": 0.5866,
+          "recall": 0.47,
+          "map50": 0.4617,
+          "map50_95": 0.2265
+        }
+      }
+    },
+    "speed_ms": {
+      "preprocess": 1.02,
+      "inference": 9.62,
+      "loss": 0.0,
+      "postprocess": 1.37
+    }
+  },
+  "test": {
+    "box": {
+      "precision": 0.5321,
+      "recall": 0.4492,
+      "map50": 0.4378,
+      "map50_95": 0.213,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.5347,
+          "recall": 0.4239,
+          "map50": 0.3997,
+          "map50_95": 0.1586
+        },
+        "hole Defect": {
+          "precision": 0.6257,
+          "recall": 0.5698,
+          "map50": 0.5823,
+          "map50_95": 0.291
+        },
+        "missing yarn Defect": {
+          "precision": 0.4159,
+          "recall": 0.3085,
+          "map50": 0.2702,
+          "map50_95": 0.1193
+        },
+        "stain Defect": {
+          "precision": 0.552,
+          "recall": 0.4947,
+          "map50": 0.499,
+          "map50_95": 0.2832
+        }
+      }
+    },
+    "mask": {
+      "precision": 0.4422,
+      "recall": 0.4222,
+      "map50": 0.3517,
+      "map50_95": 0.1501,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.3581,
+          "recall": 0.3261,
+          "map50": 0.1667,
+          "map50_95": 0.0486
+        },
+        "hole Defect": {
+          "precision": 0.5502,
+          "recall": 0.5465,
+          "map50": 0.5321,
+          "map50_95": 0.2224
+        },
+        "missing yarn Defect": {
+          "precision": 0.324,
+          "recall": 0.3111,
+          "map50": 0.2132,
+          "map50_95": 0.0749
+        },
+        "stain Defect": {
+          "precision": 0.5364,
+          "recall": 0.5053,
+          "map50": 0.4947,
+          "map50_95": 0.2545
+        }
+      }
+    },
+    "speed_ms": {
+      "preprocess": 1.16,
+      "inference": 10.28,
+      "loss": 0.0,
+      "postprocess": 1.43
+    }
+  }
+}

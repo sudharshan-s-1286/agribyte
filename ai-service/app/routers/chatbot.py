@@ -164,7 +164,8 @@ def ask_chatbot(
 ) -> ChatbotAskResponse:
     """Route question across uploaded Document RAG, read-only Express ERP tools, or both."""
     # Forward trusted authorization context to Express without interpreting/granting roles locally.
-    outbound_internal_key = (x_internal_api_key or settings.internal_api_key or "").strip()
+    # Always prefer the configured service internal key over untrusted inbound headers.
+    outbound_internal_key = (settings.internal_api_key or x_internal_api_key or "").strip()
     auth_context = ExpressAuthContext(
         authorization_header=(authorization or "").strip(),
         internal_api_key=outbound_internal_key,

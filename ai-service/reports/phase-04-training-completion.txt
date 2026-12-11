@@ -1,0 +1,104 @@
+PHASE 4 TRAINING COMPLETION REPORT — FABRIC DEFECT AI MODEL
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-11
+
+========================================================================
+1. SUMMARY OF IMPLEMENTATION
+========================================================================
+Phase 4 implemented the end-to-end Fabric Defect Detection & Segmentation
+pipeline and integrated it into the existing FastAPI service without
+modifying or breaking Phase 1-3 chatbot, Document RAG, Gemini, or ERP
+integration endpoints:
+
+- Dataset Preparation Pipeline (training/prepare_dataset.py):
+  - Audited E:\fabric (2,407 JPEG RGB images, 2,502 YOLO polygon masks)
+    and kept E:\fabric completely untouched.
+  - Built a reproducible, group-stratified split in
+    data/processed/fabric_defect/ (seed=42) grouped by Roboflow base stem
+    (2,190 unique stems) to eliminate cross-split data leakage:
+      - train: 1,688 images (1,502 unique base stems, 429 background)
+      - valid:   360 images (  347 unique base stems,  92 background)
+      - test :   359 images (  341 unique base stems,  92 background)
+
+- Model Selection & Training Pipeline (training/config.yaml, training/train_and_evaluate.py):
+  - Selected pretrained YOLO11n-seg (nano instance segmentation) because all
+    2,502 annotations are normalized YOLO polygon masks across 4 defect classes:
+      0: Needle Mark Defect
+      1: hole Defect
+      2: missing yarn Defect
+      3: stain Defect
+  - Pretrained Weights: training/yolo11n-seg.pt (Ultralytics YOLO11n-seg,
+    downloaded from https://huggingface.co/Ultralytics/YOLO11/resolve/main/yolo11n-seg.pt)
+  - Training Configuration:
+      - imgsz=640, batch=8, epochs=30, patience=10 (early stopping),
+        optimizer=AdamW, lr0=0.002, lrf=0.01, weight_decay=0.0005,
+        amp=true, seed=42, deterministic=true
+      - Defect-preserving augmentations: fliplr=0.5, flipud=0.5,
+        degrees=10.0, translate=0.05, scale=0.15, hsv_h=0.01, hsv_s=0.2,
+        hsv_v=0.2, mosaic=0.3 (mixup=0.0, copy_paste=0.0, erasing=0.0)
+
+- Hardware & Duration:
+  - GPU: NVIDIA GeForce RTX 3050 Laptop GPU (4.0 GB VRAM)
+  - PyTorch: 2.11.0+cu128 (CUDA available: true)
+  - CPU / RAM: 12 logical cores (AMD Ryzen 5 5600H), 15.4 GB reported RAM
+  - Training Duration: 1,204.60 seconds (~20 minutes 5 seconds; full
+    training + val/test evaluation command duration: 21m 10s)
+  - Best Checkpoint Location: app/models/fabric_defect/best.pt (6,015,396 bytes)
+  - Saved Config Snapshot: app/models/fabric_defect/training_config.yaml
+  - Saved Metrics JSON: app/models/fabric_defect/evaluation_metrics.json
+
+- FastAPI Integration (app/services/vision_service.py, app/routers/quality.py, app/schemas/quality.py):
+  - Lazy loading of trained checkpoint on first inference call.
+  - Validates allowed extensions (.jpg, .jpeg, .png, .bmp, .webp), empty
+    files, corrupt/unreadable payloads, and max upload size (10 MB default).
+  - Returns predicted defect classes, confidence scores, bounding boxes,
+    polygon mask coordinates, mask pixel area, and defect summary.
+  - Explicitly enforces human-in-the-loop review (human_review_required=True;
+    no automatic fabric rejection or approval decisions).
+  - Returns HTTP 503 with structured status="model_unavailable" when the
+    checkpoint is missing or fails to load.
+  - Zero MongoDB access; Express backend unchanged.
+
+========================================================================
+2. FASTAPI ENDPOINTS & EXAMPLE RESPONSE
+========================================================================
+- GET  /api/v1/quality/status        (Phase 1 compatibility endpoint preserved)
+- GET  /api/v1/quality/model-status  (Checkpoint readiness, classes, device)
+- POST /api/v1/quality/inspect       (Multipart image upload -> detections)
+
+Observed Example (POST /api/v1/quality/inspect on untouched test image
+IMG_20260506_025428_jpg.rf.c0beb37771adecc7c84d1c5d3e0397fe.jpg):
+{
+  "status": "ok",
+  "model_available": true,
+  "filename": "IMG_20260506_025428_jpg.rf.c0beb37771adecc7c84d1c5d3e0397fe.jpg",
+  "image_width": 360,
+  "image_height": 640,
+  "defects_detected": 3,
+  "detections": [
+    {
+      "class_id": 1,
+      "defect_class": "hole Defect",
+      "confidence": 0.8009,
+      "bbox": { "x1": 190.16, "y1": 260.21, "x2": 244.7, "y2": 331.06 },
+      "polygon": [ ... ],
+      "mask_area_pixels": ...
+    }
+  ],
+  "human_review_required": true,
+  "decision_policy": "AI inspection assistant only. A human quality inspector must review detections and make the final accept or reject decision."
+}
+
+========================================================================
+3. TEST SUITE VERIFICATION
+========================================================================
+Command executed:
+  .\.venv\Scripts\python.exe -m pytest -v
+
+Result:
+  49 passed in 7.70s (0 failed, 0 skipped)
+  - 45 existing tests (Phase 1 API, Phase 2 RAG/embeddings/ingestion,
+    Phase 3 Live ERP, Gemini integration, LLM health) all passed.
+  - 4 new vision tests in tests/test_quality_vision.py passed (missing
+    checkpoint, lazy loading & load failure, valid prediction schema,
+    invalid/empty/corrupt/oversized uploads).

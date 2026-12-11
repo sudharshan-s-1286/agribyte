@@ -1,0 +1,127 @@
+{
+  "selected_experiment": "exp_b_yolo11s_seg",
+  "checkpoint_path": "app\\models\\fabric_defect\\exp_b_yolo11s_seg\\best.pt",
+  "test": {
+    "box": {
+      "precision": 0.5253,
+      "recall": 0.4519,
+      "map50": 0.438,
+      "map50_95": 0.2137,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.5252,
+          "recall": 0.4348,
+          "map50": 0.3997,
+          "map50_95": 0.1587
+        },
+        "hole Defect": {
+          "precision": 0.6224,
+          "recall": 0.5698,
+          "map50": 0.5837,
+          "map50_95": 0.2911
+        },
+        "missing yarn Defect": {
+          "precision": 0.4095,
+          "recall": 0.3085,
+          "map50": 0.2699,
+          "map50_95": 0.1195
+        },
+        "stain Defect": {
+          "precision": 0.5439,
+          "recall": 0.4947,
+          "map50": 0.4985,
+          "map50_95": 0.2856
+        }
+      }
+    },
+    "mask": {
+      "precision": 0.4327,
+      "recall": 0.4243,
+      "map50": 0.3516,
+      "map50_95": 0.1504,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.3536,
+          "recall": 0.3261,
+          "map50": 0.1667,
+          "map50_95": 0.0491
+        },
+        "hole Defect": {
+          "precision": 0.5455,
+          "recall": 0.5465,
+          "map50": 0.5361,
+          "map50_95": 0.2233
+        },
+        "missing yarn Defect": {
+          "precision": 0.3202,
+          "recall": 0.3191,
+          "map50": 0.2092,
+          "map50_95": 0.0739
+        },
+        "stain Defect": {
+          "precision": 0.5117,
+          "recall": 0.5053,
+          "map50": 0.4942,
+          "map50_95": 0.2554
+        }
+      }
+    },
+    "speed_ms": {
+      "preprocess": 1.01,
+      "inference": 13.98,
+      "loss": 0.0,
+      "postprocess": 1.51
+    },
+    "confusion_matrix_raw": [
+      [
+        68.0,
+        0.0,
+        1.0,
+        0.0,
+        3130.0
+      ],
+      [
+        1.0,
+        69.0,
+        0.0,
+        2.0,
+        1729.0
+      ],
+      [
+        5.0,
+        4.0,
+        82.0,
+        5.0,
+        5294.0
+      ],
+      [
+        1.0,
+        4.0,
+        2.0,
+        69.0,
+        5102.0
+      ],
+      [
+        17.0,
+        9.0,
+        9.0,
+        19.0,
+        0.0
+      ]
+    ]
+  },
+  "hardware_post_test": {
+    "torch_version": "2.11.0+cu128",
+    "cuda_available": true,
+    "cpu_logical_cores": 12,
+    "ram_total_gb": 15.4,
+    "ram_available_gb": 4.07,
+    "nvidia_smi": {
+      "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "temperature_c": 58,
+      "vram_used_mb": 119,
+      "vram_total_mb": 4096,
+      "gpu_util_percent": 1
+    }
+  }
+}

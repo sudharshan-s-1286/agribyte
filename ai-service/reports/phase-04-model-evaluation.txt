@@ -1,0 +1,104 @@
+PHASE 4 MODEL EVALUATION REPORT — BASELINE YOLO11N-SEG FABRIC DEFECT MODEL
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-11
+Checkpoint Evaluated: app/models/fabric_defect/best.pt (selected by val fitness at epoch 29/30)
+Evaluation Source JSON: app/models/fabric_defect/evaluation_metrics.json
+
+========================================================================
+1. VALIDATION SET RESULTS (360 IMAGES, 347 UNIQUE BASE STEMS)
+========================================================================
+Overall Bounding Box Metrics:
+  - Precision : 0.3229
+  - Recall    : 0.3082
+  - mAP50     : 0.2425
+  - mAP50-95  : 0.0988
+
+Overall Segmentation Mask Metrics:
+  - Precision : 0.3062
+  - Recall    : 0.2819
+  - mAP50     : 0.2178
+  - mAP50-95  : 0.0794
+
+Validation Inference Speed (RTX 3050):
+  - preprocess: 1.41 ms | inference: 7.13 ms | postprocess: 1.50 ms
+
+Per-Class Validation Metrics:
+  Class                  | Box P  | Box R  | Box mAP50 | Box mAP50-95 | Mask P | Mask R | Mask mAP50 | Mask mAP50-95
+  Needle Mark Defect     | 0.2989 | 0.2376 |    0.1503 |       0.0553 | 0.2069 | 0.1485 |     0.0575 |        0.0129
+  hole Defect            | 0.4240 | 0.4588 |    0.3783 |       0.1284 | 0.4333 | 0.4471 |     0.3658 |        0.1176
+  missing yarn Defect    | 0.2117 | 0.1463 |    0.1185 |       0.0411 | 0.1984 | 0.1220 |     0.1017 |        0.0291
+  stain Defect           | 0.3572 | 0.3900 |    0.3228 |       0.1703 | 0.3860 | 0.4100 |     0.3464 |        0.1583
+
+========================================================================
+2. UNTOUCHED TEST SET RESULTS (359 IMAGES, 341 UNIQUE BASE STEMS)
+========================================================================
+Overall Bounding Box Metrics:
+  - Precision : 0.3624
+  - Recall    : 0.3418
+  - mAP50     : 0.2920
+  - mAP50-95  : 0.1361
+
+Overall Segmentation Mask Metrics:
+  - Precision : 0.2976
+  - Recall    : 0.3201
+  - mAP50     : 0.2503
+  - mAP50-95  : 0.1055
+
+Test Inference Speed (RTX 3050):
+  - preprocess: 1.28 ms | inference: 6.62 ms | postprocess: 1.38 ms
+
+Per-Class Test Metrics:
+  Class                  | Box P  | Box R  | Box mAP50 | Box mAP50-95 | Mask P | Mask R | Mask mAP50 | Mask mAP50-95
+  Needle Mark Defect     | 0.3310 | 0.3478 |    0.2206 |       0.0847 | 0.1690 | 0.2283 |     0.0796 |        0.0230
+  hole Defect            | 0.4730 | 0.5233 |    0.4672 |       0.2046 | 0.4302 | 0.5349 |     0.4780 |        0.1704
+  missing yarn Defect    | 0.2421 | 0.1170 |    0.1157 |       0.0422 | 0.2354 | 0.1383 |     0.0949 |        0.0319
+  stain Defect           | 0.4033 | 0.3789 |    0.3646 |       0.2128 | 0.3557 | 0.3789 |     0.3486 |        0.1966
+
+========================================================================
+3. CONFUSION MATRIX & VISUALIZATION ARTIFACTS
+========================================================================
+Raw Test Confusion Matrix (rows = predicted, cols = ground truth:
+[Needle Mark, hole, missing yarn, stain, background]):
+  Pred Needle Mark : [ 75,   0,   5,   0, 6958]
+  Pred hole        : [  0,  64,   1,   3, 2338]
+  Pred missing yarn: [  7,   2,  68,  11, 8059]
+  Pred stain       : [  1,   9,   2,  60, 6482]
+  Pred background  : [  9,  11,  18,  21,    0]
+
+Normalized Test Confusion Matrix True-Class Recall on Diagonal:
+  - Needle Mark Defect : 0.82
+  - hole Defect        : 0.74
+  - missing yarn Defect: 0.72
+  - stain Defect       : 0.63
+
+Saved Plots (reports/phase-04-artifacts/):
+  - train_val_results.png & train_val_results.csv (30-epoch loss/metric curves)
+  - test_confusion_matrix.png & test_confusion_matrix_normalized.png
+  - test_BoxPR_curve.png, test_MaskPR_curve.png, test_BoxF1_curve.png, test_MaskF1_curve.png
+  - val_confusion_matrix.png & val_confusion_matrix_normalized.png
+  - val_BoxPR_curve.png, val_MaskPR_curve.png, val_BoxF1_curve.png, val_MaskF1_curve.png
+
+========================================================================
+4. HONEST ASSESSMENT, LIMITATIONS & NEXT STEPS
+========================================================================
+1. Baseline Status (NOT Production-Ready for Autonomous Decisions):
+   - Overall test Box mAP50 (0.2920) and Mask mAP50 (0.2503) represent a
+     working first 30-epoch baseline, NOT a production-grade classifier.
+   - This reinforces the system policy that AI outputs are strictly
+     inspection assistance; a human quality inspector must review and
+     confirm all findings before any fabric batch is accepted or rejected.
+2. Why Thin Linear Defects Score Lower:
+   - "hole Defect" (Box mAP50 0.4672, Mask mAP50 0.4780) and "stain Defect"
+     (Box mAP50 0.3646, Mask mAP50 0.3486) perform substantially better than
+     "missing yarn Defect" (Mask mAP50 0.0949) and "Needle Mark Defect"
+     (Mask mAP50 0.0796), because 1-2 pixel thin thread lines lose mask IoU
+     sharply at 640px and trigger background false positives on woven texture.
+3. Under-Trained at 30 Epochs:
+   - Training and validation curves in train_val_results.png were still
+     improving steadily through epoch 30 (no plateau / early stop triggered).
+4. Recommended Next Steps for Accuracy Improvement:
+   - Train for 80-100 epochs (or resume/fine-tune) with cosine LR schedule.
+   - Evaluate a slightly larger capacity model (yolo11s-seg.pt) and tune
+     inference confidence threshold per class using the F1 curves.
+   - Add hard-negative textile texture samples and inspect label quality on
+     thin linear defects ("missing yarn Defect" and "Needle Mark Defect").

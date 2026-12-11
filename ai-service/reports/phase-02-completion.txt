@@ -1,0 +1,227 @@
+PHASE 2 COMPLETION REPORT — DOCUMENT RAG CHATBOT
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-10
+
+========================================================================
+1. SUMMARY OF IMPLEMENTATION
+========================================================================
+Phase 2 implemented the modular Document RAG pipeline on top of the Phase 1
+FastAPI foundation without modifying any Phase 1 endpoint contracts, connecting
+to MongoDB, or implementing YOLO vision inference:
+
+- Document Ingestion (app/services/ingestion_service.py):
+  Supports .pdf (PyMuPDF / pymupdf), .docx (python-docx paragraphs & tables),
+  and .txt (UTF-8/cp1252/latin-1 decoding). Enforces allowed extensions,
+  non-empty content, max upload size, filename sanitization, and control-char
+  stripping. Extracts PDF text page-by-page with page numbers.
+
+- Text Chunking (app/services/chunking_service.py):
+  Configurable CHUNK_SIZE and CHUNK_OVERLAP with boundary-aware splitting,
+  stable SHA-256-based document_id and deterministic chunk_id identifiers,
+  non-empty chunk guarantees, and preserved source filename & page metadata.
+
+- Embeddings (app/services/embedding_service.py):
+  Uses intfloat/multilingual-e5-small lazily on CPU (no GPU required), applies
+  "passage: " and "query: " E5 prefixes, normalizes vectors, and raises clear
+  EmbeddingModelError exceptions on load/inference failures.
+
+- Vector Storage (app/services/vector_store_service.py):
+  Uses persistent local ChromaDB (CHROMA_PERSIST_DIRECTORY) with cosine
+  distance, safe non-secret metadata, metadata filtering (source/document_id),
+  persistence across restarts, and duplicate document prevention.
+
+- Semantic Retrieval (app/services/retrieval_service.py):
+  Top-k retrieval with distance threshold filtering (RETRIEVAL_MAX_DISTANCE),
+  similarity scores, source/page metadata, and graceful empty-result handling.
+
+- Configurable LLM Provider (app/services/llm_service.py):
+  Replaceable BaseLLMProvider abstraction with OpenAICompatibleLLMProvider
+  and UnconfiguredLLMProvider. Neutralizes XML context delimiters inside
+  retrieved chunks, enforces prompt-injection resistance, never fabricates
+  answers when context is missing, and allows ingestion/retrieval even when
+  no LLM provider is configured.
+
+- RAG Orchestration & API Endpoints:
+  - POST /api/v1/documents/ingest (protected by X-Internal-API-Key)
+  - GET  /api/v1/documents (protected by X-Internal-API-Key)
+  - POST /api/v1/chatbot/ask
+  - GET  /api/v1/chatbot/status (Phase 1 behavior preserved)
+  - GET  /api/v1/quality/status (Phase 1 behavior preserved)
+
+========================================================================
+2. FINAL FOLDER STRUCTURE (excluding .venv, __pycache__, .pytest_cache)
+========================================================================
+E:\ai-service
+|-- .env.example
+|-- pytest.ini
+|-- README.md
+|-- requirements.txt
+|-- app
+|   |-- __init__.py
+|   |-- config.py
+|   |-- dependencies.py
+|   |-- main.py
+|   |-- models
+|   |   `-- fabric_defect
+|   |-- routers
+|   |   |-- __init__.py
+|   |   |-- chatbot.py
+|   |   |-- documents.py
+|   |   `-- quality.py
+|   |-- schemas
+|   |   |-- __init__.py
+|   |   `-- rag.py
+|   `-- services
+|       |-- __init__.py
+|       |-- chunking_service.py
+|       |-- embedding_service.py
+|       |-- ingestion_service.py
+|       |-- llm_service.py
+|       |-- rag_service.py
+|       |-- retrieval_service.py
+|       |-- vector_store_service.py
+|       `-- vision_service.py (untouched empty placeholder)
+|-- data
+|   `-- dataset_metadata
+|-- reports
+|   `-- phase-02-completion.txt
+`-- tests
+    |-- test_api.py
+    |-- test_embeddings_and_vector_store.py
+    |-- test_ingestion_and_chunking.py
+    `-- test_rag_and_chatbot_api.py
+
+========================================================================
+3. CREATED AND MODIFIED FILES (PHASE 2)
+========================================================================
+Modified:
+- requirements.txt
+- .env.example
+- README.md
+- app/config.py
+- app/main.py
+- app/routers/chatbot.py
+- app/services/llm_service.py (previously 0 bytes)
+- app/services/rag_service.py (previously 0 bytes)
+- app/services/retrieval_service.py (previously 0 bytes)
+
+Created:
+- app/dependencies.py
+- app/routers/documents.py
+- app/schemas/__init__.py
+- app/schemas/rag.py
+- app/services/__init__.py
+- app/services/chunking_service.py
+- app/services/embedding_service.py
+- app/services/ingestion_service.py
+- app/services/vector_store_service.py
+- tests/test_ingestion_and_chunking.py
+- tests/test_embeddings_and_vector_store.py
+- tests/test_rag_and_chatbot_api.py
+- reports/phase-02-completion.txt
+
+Preserved Unchanged:
+- app/routers/quality.py
+- app/services/vision_service.py
+- tests/test_api.py (all 6 Phase 1 tests preserved)
+
+========================================================================
+4. ACTUAL TEST RESULTS
+========================================================================
+Command executed:
+  .\.venv\Scripts\pytest.exe -v
+
+Result:
+  21 passed in 1.65s (0 failed, 0 skipped, 0 warnings)
+
+Breakdown:
+- tests/test_api.py (6 passed — Phase 1 preserved):
+  - test_root_endpoint
+  - test_health_endpoint
+  - test_chatbot_status_endpoint
+  - test_quality_status_endpoint
+  - test_swagger_docs_available
+  - test_cors_configuration_from_settings
+- tests/test_embeddings_and_vector_store.py (4 passed):
+  - test_embedding_service_prefixes_and_lazy_loading
+  - test_embedding_service_handles_load_failure_and_empty_inputs
+  - test_vector_store_persistence_deduplication_and_filtering
+  - test_retrieval_handles_empty_collection_and_no_relevant_matches
+- tests/test_ingestion_and_chunking.py (6 passed):
+  - test_pdf_extraction_preserves_pages_and_filename
+  - test_docx_extraction_includes_paragraphs_and_tables
+  - test_txt_extraction_handles_utf8_bom
+  - test_invalid_file_handling
+  - test_chunking_preserves_metadata_overlap_and_stable_ids
+  - test_chunker_rejects_invalid_overlap
+- tests/test_rag_and_chatbot_api.py (5 passed):
+  - test_document_ingestion_authorization_and_validation
+  - test_chatbot_ask_without_llm_configured
+  - test_chatbot_ask_with_mocked_llm_and_empty_retrieval
+  - test_chatbot_ask_validation_and_upstream_error
+  - test_prompt_injection_delimiters_are_neutralized
+
+Note: Unit and API tests mock external LLM HTTP calls (via httpx.MockTransport)
+and embedding model weights (via injected fake SentenceTransformer models) so
+they execute deterministically without paid API calls or model downloads.
+
+========================================================================
+5. HOW TO INGEST A SAMPLE DOCUMENT (WINDOWS POWERSHELL)
+========================================================================
+1. Copy .env.example to .env and set INTERNAL_API_KEY (and optionally LLM_*):
+     Copy-Item .env.example .env
+
+2. Start the FastAPI service:
+     .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+3. Create a sample text file or use a PDF/DOCX file:
+     "Production workflow: clean raw cotton, spin yarn, weave fabric, inspect defects." | Set-Content .\sample_sop.txt
+
+4. Upload it using the X-Internal-API-Key header:
+     curl.exe -X POST "http://localhost:8000/api/v1/documents/ingest" `
+       -H "X-Internal-API-Key: replace-with-internal-api-key" `
+       -F "file=@.\sample_sop.txt"
+
+   (Note: The first real ingestion downloads intfloat/multilingual-e5-small
+   from Hugging Face into the local cache.)
+
+5. Verify stored documents:
+     Invoke-RestMethod -Method Get -Uri "http://localhost:8000/api/v1/documents" `
+       -Headers @{ "X-Internal-API-Key" = "replace-with-internal-api-key" }
+
+========================================================================
+6. HOW TO TEST THE CHATBOT ENDPOINT (WINDOWS POWERSHELL)
+========================================================================
+1. Send a question to POST /api/v1/chatbot/ask:
+     $body = @{ question = "What is the production workflow?" } | ConvertTo-Json
+     Invoke-RestMethod -Method Post -Uri "http://localhost:8000/api/v1/chatbot/ask" `
+       -ContentType "application/json" -Body $body
+
+2. Expected behavior:
+   - If relevant chunks exist and LLM_PROVIDER=openai_compatible with a valid
+     LLM_API_KEY, returns answered=true with a grounded answer and sources.
+   - If relevant chunks exist and LLM_PROVIDER=none, returns answered=false
+     with retrieved source excerpts and an explicit message stating no LLM
+     provider is configured.
+   - If no relevant chunks match (e.g., asking for live stock or wages),
+     returns answered=false, sources=[], and an explicit message stating
+     the documents do not contain the answer.
+
+========================================================================
+7. REMAINING WORK FOR LIVE ERP INTEGRATION
+========================================================================
+1. Define a read-only Express internal ERP query API contract (e.g. endpoints
+   for current inventory stock, production orders, payment status, and worker
+   wages) authenticated via service-to-service credentials and scoped by
+   Express user role/permissions.
+2. Add an Express HTTP client service in FastAPI (using httpx) that forwards
+   user-scoped authorization context to Express without ever connecting
+   FastAPI directly to MongoDB.
+3. Add intent routing / tool dispatch in the assistant so static SOP/manual
+   questions go to Document RAG while live operational queries call authorized
+   Express read endpoints.
+4. Wire the Express backend to proxy frontend chat requests to FastAPI
+   POST /api/v1/chatbot/ask and internal admin document uploads to
+   POST /api/v1/documents/ingest with X-Internal-API-Key.
+5. Implement Phase 3 fabric defect vision inspection (YOLO) in
+   app/services/vision_service.py and app/routers/quality.py.

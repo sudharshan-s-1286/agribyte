@@ -6,8 +6,13 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
 
 from app.config import Settings, get_settings
+from app.services.forecasting_service import (
+    DemandForecastingService,
+    build_forecasting_service,
+)
 from app.services.llm_service import BaseLLMProvider, create_llm_provider
 from app.services.rag_service import RAGService, build_rag_service
+from app.services.vision_service import FabricDefectVisionService
 
 _internal_api_key_header = APIKeyHeader(
     name="X-Internal-API-Key",
@@ -78,3 +83,27 @@ def get_llm_provider(request: Request) -> BaseLLMProvider:
         return rag_service.llm_provider
 
     return create_llm_provider(get_app_settings(request))
+
+
+def get_vision_service(request: Request) -> FabricDefectVisionService:
+    """Return the app-scoped FabricDefectVisionService instance, creating it lazily if absent."""
+    vision_service = getattr(request.app.state, "vision_service", None)
+    if isinstance(vision_service, FabricDefectVisionService):
+        return vision_service
+
+    settings = get_app_settings(request)
+    vision_service = FabricDefectVisionService(settings=settings)
+    request.app.state.vision_service = vision_service
+    return vision_service
+
+
+def get_forecasting_service(request: Request) -> DemandForecastingService:
+    """Return the app-scoped DemandForecastingService instance, creating it lazily if absent."""
+    forecasting_service = getattr(request.app.state, "forecasting_service", None)
+    if isinstance(forecasting_service, DemandForecastingService):
+        return forecasting_service
+
+    settings = get_app_settings(request)
+    forecasting_service = build_forecasting_service(settings=settings)
+    request.app.state.forecasting_service = forecasting_service
+    return forecasting_service

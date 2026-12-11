@@ -1,0 +1,125 @@
+GEMINI CONFIGURATION MISMATCH FIX — COMPLETION REPORT
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-10
+
+========================================================================
+1. ROOT CAUSE IDENTIFIED (PROVEN VIA PROCESS + CODE INSPECTION)
+========================================================================
+Two separate issues were identified during lifecycle tracing:
+
+1. Primary Runtime Root Cause (Stale Windows Process Holding 127.0.0.1:8000):
+   - Inspection via Get-NetTCPConnection / Get-CimInstance / Get-Process
+     confirmed an orphaned python.exe process (PID 32948, ParentProcessId
+     26124, started 10-12-2026 15:42:30) was still holding the inherited
+     127.0.0.1:8000 listening socket from before .env was updated from
+     gemini-2.5-flash to gemini-3.5-flash-lite.
+   - On Windows, starting a new Uvicorn instance on 0.0.0.0:8000 does not
+     always fail when 127.0.0.1:8000 is held by a stale process, and local
+     requests to http://localhost:8000 / http://127.0.0.1:8000 continue
+     routing to the stale 15:42:30 process in memory.
+   - Fresh Settings() and app.main:app inspection in Python loaded
+     gemini-3.5-flash-lite as expected, proving .env itself was valid.
+
+2. Code-Level Configuration Lifecycle Hazards Fixed:
+   - Relative .env path: app/config.py previously used env_file=".env",
+     which depended on os.getcwd(). If started from outside E:\ai-service,
+     Pydantic Settings would miss E:\ai-service\.env.
+   - Cached get_settings() in create_app(): app/main.py previously used
+     get_settings() (@lru_cache), which could retain stale settings if
+     create_app() was invoked again in-process after env changes.
+   - Redundant/private provider lookup: app/dependencies.py accessed private
+     rag_service._llm_provider instead of a clean public property, and
+     create_app() did not explicitly wire one shared provider instance into
+     build_rag_service().
+
+========================================================================
+2. FILES CHANGED
+========================================================================
+Modified:
+- app/config.py
+- app/main.py
+- app/dependencies.py
+- app/services/rag_service.py
+- app/services/llm_service.py
+- app/schemas/rag.py
+- app/routers/chatbot.py
+- tests/test_llm_health.py
+
+Created:
+- reports/gemini-configuration-fix-completion.txt
+
+Unchanged:
+- .env (secrets/API key untouched)
+- .env.example
+- Express backend / Phase 1-3 RAG, routing, quality, and ingestion logic
+
+========================================================================
+3. EXACT FIX IMPLEMENTED
+========================================================================
+1. app/config.py:
+   - Resolved ENV_FILE_PATH = Path(__file__).resolve().parent.parent / ".env"
+     so Settings() always loads E:\ai-service\.env regardless of CWD.
+2. app/main.py & app/services/rag_service.py:
+   - create_app() now constructs one authoritative Settings instance at
+     startup (Settings() when settings is None), builds one shared
+     llm_provider via create_llm_provider(app_settings), and passes it
+     into build_rag_service(app_settings, llm_provider=llm_provider).
+   - Added public RAGService.llm_provider property.
+3. app/dependencies.py:
+   - get_llm_provider() resolves an explicit app.state.llm_provider override
+     (for tests) or returns rag_service.llm_provider directly.
+4. app/services/llm_service.py, app/schemas/rag.py, app/routers/chatbot.py:
+   - Added sanitize_api_base_url() and BaseLLMProvider.api_base_url property.
+   - Classified 400 (bad_request vs invalid_model), 401/403 (auth_error),
+     404 (invalid_model), 429 (rate_limit), timeout, network_error, and
+     5xx provider_error safely without ever exposing API keys or headers.
+   - Enhanced LlmHealthResponse and GET /api/v1/chatbot/llm-health to
+     report provider, model, safe api_base_url, api_key_configured (bool),
+     configured, success, status, response, and safe error.
+
+========================================================================
+4. TEST RESULTS
+========================================================================
+Command executed:
+  .\.venv\Scripts\pytest.exe -v
+
+Result:
+  45 passed in 2.54s (0 failed, 0 skipped, 0 warnings)
+
+All tests use mocked HTTP responses (httpx.MockTransport); no real external
+API calls are made during pytest.
+
+New/updated coverage in tests/test_llm_health.py (12 tests):
+- test_settings_loads_project_env_regardless_of_cwd
+- test_create_app_uses_authoritative_settings_without_stale_cache
+- test_llm_health_unconfigured_provider
+- test_llm_health_success_with_mocked_http
+- test_llm_health_handles_http_errors_without_exposing_key (401, 403, 404, 400 model, 400 payload, 429, 500)
+- test_llm_health_handles_timeout_and_network_errors_without_exposing_key
+
+========================================================================
+5. LIVE GEMINI API VERIFICATION
+========================================================================
+Verified against a fresh Uvicorn server (http://127.0.0.1:8011/api/v1/chatbot/llm-health):
+- Real Gemini API request succeeded: YES
+- Actual model ID returned: gemini-3.5-flash-lite
+- Response observed:
+  {
+    "status": "ok",
+    "configured": true,
+    "api_key_configured": true,
+    "success": true,
+    "provider": "openai_compatible",
+    "model": "gemini-3.5-flash-lite",
+    "api_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "response": "OK.",
+    "error": null
+  }
+
+Note on remaining port-8000 cleanup for the user:
+- Stop the orphaned stale Python process (PID 32948) holding port 8000 before
+  restarting Uvicorn on port 8000, so localhost:8000 hits the updated code
+  and .env configuration.
+- Remaining limitations: none for Gemini connectivity; Express backend
+  live ERP endpoint paths remain unconfigured until agreed with the
+  backend developer.

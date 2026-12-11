@@ -1,0 +1,119 @@
+PHASE 6 LIVE ERP AI INTEGRATION REPORT
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-11
+
+========================================================================
+1. AUDIT OF EXISTING IMPLEMENTATION & EXTERNAL DEPENDENCY CHECK
+========================================================================
+Audited Files:
+  - app/services/express_client.py
+  - app/services/erp_tools.py
+  - app/services/intent_router.py
+  - app/services/rag_service.py
+  - app/services/llm_service.py
+  - app/routers/chatbot.py
+  - app/config.py
+  - app/dependencies.py
+  - tests/test_live_erp_integration.py
+
+External Express Backend Check:
+  - Checked local listening ports (5000, 3000, 3001, 4000, 5173, 8080)
+    and local workspace drives/folders (E:\, Desktop, Documents, Downloads):
+    no Express ERP backend repository or running Express server is present
+    on this machine.
+  - In .env, EXPRESS_API_BASE_URL is empty and EXPRESS_ENDPOINT_PATHS={}.
+  - Per Phase 6 rules, NO endpoint paths or response schemas were invented,
+    and NO direct MongoDB connection was added.
+
+Created Contract Specification for Backend Developer:
+  - reports/express-erp-api-contract-request.md
+    Documents the exact 6 registered tool names, read-only GET method,
+    Authorization & X-Internal-API-Key forwarding requirements, role-scoping
+    rules (artisan self-access for wage_summary; ACCOUNTANT/manager for
+    payment_summary), and .env wiring template.
+
+========================================================================
+2. HARDENING & IMPROVEMENTS APPLIED DURING AUDIT
+========================================================================
+1. app/routers/chatbot.py (ask_chatbot):
+   - Prioritized configured settings.internal_api_key over untrusted inbound
+     X-Internal-API-Key headers so an external caller cannot spoof or
+     overwrite the configured service-to-service key.
+2. app/services/express_client.py:
+   - Enforced follow_redirects=False explicitly on both injected and
+     internal httpx.Client GET calls so Authorization and X-Internal-API-Key
+     headers are never forwarded to HTTP redirects.
+   - Added explicit 3xx status handling (300 <= status_code < 400) raising
+     ExpressHttpError instead of attempting JSON parsing on redirect bodies.
+   - Added secret-free ExpressApiClient.__repr__().
+3. app/services/erp_tools.py:
+   - Added explicit empty-dataset detection (None, [], {}) so Express 200 OK
+     responses with zero records report a clear message
+     ("Express backend returned an empty <domain> dataset (0 records).")
+     and never fabricate records.
+
+========================================================================
+3. SIX REGISTERED READ-ONLY ERP TOOLS STATUS
+========================================================================
+1. inventory_summary (domain: inventory) -> Registered & tested (mocked);
+   Express endpoint path pending from backend developer.
+2. customer_orders   (domain: orders)    -> Registered & tested (mocked);
+   Express endpoint path pending from backend developer.
+3. production_status (domain: production)-> Registered & tested (mocked);
+   Express endpoint path pending from backend developer.
+4. quality_summary   (domain: quality)   -> Registered & tested (mocked);
+   Express endpoint path pending from backend developer.
+5. wage_summary      (domain: wages)     -> Registered & tested (mocked);
+   Express endpoint path pending from backend developer.
+6. payment_summary   (domain: payments)  -> Registered & tested (mocked);
+   Express endpoint path pending from backend developer.
+
+========================================================================
+4. SECURITY & CHATBOT ROUTING VERIFICATION
+========================================================================
+- Authentication Context:
+  - Authorization header forwarded strictly as Authorization to Express.
+  - X-Internal-API-Key sourced from configured settings.internal_api_key.
+  - ExpressAuthContext.__repr__ redacts tokens and internal keys.
+  - Error messages never expose tokens, keys, or credentials.
+- Query Types Verified (tests/test_phase6_live_erp_complete.py):
+  - Document-only questions
+  - Live inventory questions
+  - Customer order questions
+  - Production status questions
+  - Quality summary questions
+  - Wage summary questions
+  - Payment summary questions
+  - Combined document + live ERP questions
+- Backward-compatible ChatbotAskResponse schema preserved; chatbot, RAG,
+  Gemini, and YOLO11s-seg vision modules untouched and intact.
+
+========================================================================
+5. TEST RESULTS (POST FINAL EDIT)
+========================================================================
+Test file added: tests/test_phase6_live_erp_complete.py (14 new tests)
+Scenarios covered with mocked Express HTTPX transport:
+  - All 6 registered tools returning 200 OK with read-only GET & headers
+  - Document-only and combined queries preserving citations + live data
+  - Unauthorized (401) and Forbidden (403) without secret leakage
+  - Missing configuration (empty EXPRESS_API_BASE_URL / tool paths)
+  - Connection errors (httpx.ConnectError) and timeouts (httpx.ReadTimeout)
+  - Invalid JSON and HTTP 302 redirect blocking
+  - Empty datasets (200 OK with [])
+  - Partial availability (inventory_summary OK + payment_summary 403)
+
+Full suite command: .\.venv\Scripts\python.exe -m pytest -v
+Result: 63 passed in 7.51s (0 failed, 0 skipped) [verified after final edit]
+
+========================================================================
+6. REMAINING EXTERNAL DEPENDENCIES (LIVE INTEGRATION NOT YET VERIFIED)
+========================================================================
+Live end-to-end Express integration is NOT complete until verified against
+the actual running Express backend:
+  1. Obtain agreed read-only Express route paths and JSON contracts from
+     the backend developer (see reports/express-erp-api-contract-request.md).
+  2. Configure EXPRESS_API_BASE_URL, EXPRESS_ENDPOINT_PATHS, and matching
+     INTERNAL_API_KEY in E:\ai-service\.env.
+  3. Run live integration smoke checks against the running Express + MongoDB
+     service to confirm 200/401/403 behavior across artisan, accountant,
+     supervisor, and manager tokens.

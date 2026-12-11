@@ -18,6 +18,10 @@ Never connects directly to MongoDB.
 - `POST /api/v1/documents/ingest` — Upload & index a `.pdf`, `.docx`, or `.txt` document into ChromaDB *(requires `X-Internal-API-Key`)*.
 - `GET /api/v1/documents` — List ingested documents and chunk counts *(requires `X-Internal-API-Key`)*.
 - `GET /api/v1/quality/status` — Quality vision scaffolding status.
+- `GET /api/v1/quality/model-status` — Phase 4/4.1 YOLO11s-seg fabric defect checkpoint readiness & policy.
+- `POST /api/v1/quality/inspect` — Upload a fabric image (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`) for defect bounding boxes & polygon masks *(assistant output only; human review required)*.
+- `GET /api/v1/forecast/status` — Phase 7 demand forecasting readiness, supported methods, and Express history configuration.
+- `POST /api/v1/forecast/demand` — Explainable demand forecasting (`moving_average`, `weighted_moving_average`, `seasonal_naive`, `holt_winters`) with `insufficient_data` safeguards.
 
 ## Environment Variables
 
@@ -29,6 +33,8 @@ See `ai-service/.env.example` for all supported variables:
 - `EMBEDDING_MODEL_NAME` (default `intfloat/multilingual-e5-small`), `EMBEDDING_DEVICE=cpu`
 - `CHROMA_PERSIST_DIRECTORY` (default `./data/chroma`), `CHROMA_COLLECTION_NAME=erp_documents`
 - `EXPRESS_API_BASE_URL`, `EXPRESS_ENDPOINT_PATHS`, `ENABLE_LLM_INTENT_ROUTING`
+- `FABRIC_DEFECT_MODEL_PATH` (default `app/models/fabric_defect/exp_b_yolo11s_seg/best.pt`), `FABRIC_DEFECT_CONFIDENCE_THRESHOLD`, `FABRIC_DEFECT_DEVICE`
+- `EXPRESS_DEMAND_HISTORY_ENDPOINT`, `FORECAST_MIN_OBSERVATIONS_MA`, `FORECAST_MIN_SEASONAL_CYCLES`
 
 ## Local Startup (Windows PowerShell)
 

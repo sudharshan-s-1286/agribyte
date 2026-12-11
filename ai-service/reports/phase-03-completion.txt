@@ -1,0 +1,162 @@
+PHASE 3 COMPLETION REPORT — LIVE ERP DATA INTEGRATION
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-10
+
+========================================================================
+1. SUMMARY OF IMPLEMENTATION
+========================================================================
+Phase 3 implemented the Express HTTPX client, read-only Live ERP tool
+interfaces across all six operational domains, Express-delegated auth context
+forwarding, and hybrid intent/tool routing while preserving all Phase 1 and
+Phase 2 functionality:
+
+- Express HTTPX Client (app/services/express_client.py):
+  - Configurable EXPRESS_API_BASE_URL and EXPRESS_API_TIMEOUT_SECONDS.
+  - Strictly validates relative endpoint paths (blocks arbitrary URLs).
+  - Read-only GET requests with typed error handling (not configured,
+    401 auth error, 403 forbidden, timeout, connection error, HTTP/JSON error).
+  - ExpressAuthContext forwards Authorization and X-Internal-API-Key headers
+    while redacting secrets from __repr__ so tokens/keys are never logged.
+  - Zero direct MongoDB access.
+
+- Read-Only Live ERP Tool Interfaces & Registry (app/services/erp_tools.py):
+  - Explicitly registered read-only tools:
+    1. inventory_summary (inventory)
+    2. customer_orders (orders)
+    3. production_status (production)
+    4. quality_summary (quality)
+    5. wage_summary (wages)
+    6. payment_summary (payments)
+  - Abstract BaseLiveErpProvider + ExpressLiveErpProvider adapter.
+  - No guessed endpoint paths or invented schemas: EXPRESS_API_BASE_URL and
+    EXPRESS_ENDPOINT_PATHS default to empty/unconfigured until agreed with
+    the backend developer.
+  - Express enforces all user identity, artisan self-scope, accountant, and
+    supervisor/manager permissions; FastAPI never grants or bypasses roles.
+
+- Hybrid Intent & Tool Routing (app/services/intent_router.py):
+  - Routes incoming questions into document_rag, live_erp, or combined.
+  - Deterministic offline classifier + optional LLM-assisted tool selection
+    (ENABLE_LLM_INTENT_ROUTING) strictly validated against registered tools.
+  - Combined queries retrieve document context and live ERP data separately,
+    combining only verified results with separate provenance.
+
+- API & Orchestration Updates:
+  - app/services/rag_service.py & app/services/llm_service.py:
+    Separated <retrieved_context> and <live_erp_data> sections with XML
+    delimiter neutralization, prompt-injection resistance, and honest handling
+    when Express tools are unavailable/forbidden or LLM is unconfigured.
+  - app/schemas/rag.py & app/routers/chatbot.py:
+    Backward-compatible extension of POST /api/v1/chatbot/ask (route_type,
+    live_data, warnings) + Authorization header forwarding + new read-only
+    GET /api/v1/chatbot/tools endpoint.
+
+========================================================================
+2. FINAL FOLDER STRUCTURE (excluding .venv, __pycache__, .pytest_cache)
+========================================================================
+E:\ai-service
+|-- .env.example
+|-- pytest.ini
+|-- README.md
+|-- requirements.txt
+|-- app
+|   |-- __init__.py
+|   |-- config.py
+|   |-- dependencies.py
+|   |-- main.py
+|   |-- models
+|   |   `-- fabric_defect
+|   |-- routers
+|   |   |-- __init__.py
+|   |   |-- chatbot.py
+|   |   |-- documents.py
+|   |   `-- quality.py
+|   |-- schemas
+|   |   |-- __init__.py
+|   |   `-- rag.py
+|   `-- services
+|       |-- __init__.py
+|       |-- chunking_service.py
+|       |-- embedding_service.py
+|       |-- erp_tools.py
+|       |-- express_client.py
+|       |-- ingestion_service.py
+|       |-- intent_router.py
+|       |-- llm_service.py
+|       |-- rag_service.py
+|       |-- retrieval_service.py
+|       |-- vector_store_service.py
+|       `-- vision_service.py
+|-- data
+|   `-- dataset_metadata
+|-- reports
+|   |-- phase-02-completion.txt
+|   `-- phase-03-completion.txt
+`-- tests
+    |-- test_api.py
+    |-- test_embeddings_and_vector_store.py
+    |-- test_ingestion_and_chunking.py
+    |-- test_live_erp_integration.py
+    `-- test_rag_and_chatbot_api.py
+
+========================================================================
+3. CREATED AND MODIFIED FILES (PHASE 3)
+========================================================================
+Created:
+- app/services/express_client.py
+- app/services/erp_tools.py
+- app/services/intent_router.py
+- tests/test_live_erp_integration.py
+- reports/phase-03-completion.txt
+
+Modified:
+- app/config.py
+- app/services/llm_service.py
+- app/services/rag_service.py
+- app/schemas/rag.py
+- app/routers/chatbot.py
+- .env.example
+- README.md
+
+Preserved Unchanged:
+- app/routers/quality.py
+- app/routers/documents.py
+- app/services/vision_service.py
+- tests/test_api.py (6 Phase 1 tests)
+- tests/test_ingestion_and_chunking.py (6 Phase 2 tests)
+- tests/test_embeddings_and_vector_store.py (4 Phase 2 tests)
+- tests/test_rag_and_chatbot_api.py (5 Phase 2 tests)
+
+========================================================================
+4. ACTUAL TEST RESULTS
+========================================================================
+Command executed:
+  .\.venv\Scripts\pytest.exe -v
+
+Result:
+  27 passed in 1.64s (0 failed, 0 skipped, 0 warnings)
+
+Breakdown:
+- tests/test_api.py: 6 passed (Phase 1)
+- tests/test_embeddings_and_vector_store.py: 4 passed (Phase 2)
+- tests/test_ingestion_and_chunking.py: 6 passed (Phase 2)
+- tests/test_rag_and_chatbot_api.py: 5 passed (Phase 2)
+- tests/test_live_erp_integration.py: 6 passed (Phase 3):
+  - test_express_client_security_headers_and_error_handling
+  - test_registered_erp_tools_contract_and_role_permissions
+  - test_intent_router_classification_and_llm_allowlist
+  - test_chatbot_live_erp_and_combined_endpoints
+  - test_combined_prompt_injection_delimiters_neutralized_for_erp_data
+  - test_default_app_routes_live_erp_unavailable_without_llm
+
+========================================================================
+5. REMAINING WORK TO WIRE EXPRESS CONTRACTS
+========================================================================
+1. Agree on exact read-only Express endpoint paths, query parameters, and
+   JSON response schemas with the backend developer for the 6 tools.
+2. Configure EXPRESS_API_BASE_URL and EXPRESS_ENDPOINT_PATHS in .env
+   (and matching INTERNAL_API_KEY between Express and FastAPI).
+3. Verify end-to-end role enforcement against live Express (artisan own-record
+   scoping, ACCOUNTANT financial access, manager/supervisor access).
+4. Implement YOLO fabric defect inspection in app/services/vision_service.py
+   and app/routers/quality.py in the vision phase.

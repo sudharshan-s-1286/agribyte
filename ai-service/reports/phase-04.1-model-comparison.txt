@@ -1,0 +1,87 @@
+PHASE 4.1 MODEL COMPARISON & FINAL EVALUATION REPORT
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-11
+Sources:
+  - Baseline:     app/models/fabric_defect/evaluation_metrics.json
+  - Experiment A: app/models/fabric_defect/exp_a_yolo11n_seg/val_metrics.json
+  - Experiment B: app/models/fabric_defect/exp_b_yolo11s_seg/colab_metrics.json (val)
+                  app/models/fabric_defect/phase41_winner_test_metrics.json (local RTX 3050 test)
+
+========================================================================
+1. VALIDATION SET COMPARISON (360 IMAGES, 368 INSTANCES — MODEL SELECTION)
+========================================================================
+Metric                     | Baseline (11n, 30ep) | Exp A (11n, 100ep) | Exp B (11s, 100ep)
+---------------------------+----------------------+--------------------+-------------------
+Box Precision              |               0.3229 |             0.4470 |             0.4581
+Box Recall                 |               0.3082 |             0.3621 |             0.3475
+Box mAP50                  |               0.2425 |             0.3191 |             0.3294
+Box mAP50-95               |               0.0988 |             0.1472 |             0.1571
+Mask Precision             |               0.3062 |             0.3980 |             0.4668
+Mask Recall                |               0.2819 |             0.3405 |             0.3522
+Mask mAP50                 |               0.2178 |             0.2831 |             0.3242
+Mask mAP50-95              |               0.0794 |             0.1102 |             0.1262
+
+Per-Class Validation Box mAP50 / Mask mAP50:
+  - Needle Mark Defect : Baseline 0.1503 / 0.0575 | Exp A 0.1834 / 0.0596 | Exp B 0.1837 / 0.0819
+  - hole Defect        : Baseline 0.3783 / 0.3658 | Exp A 0.4673 / 0.4283 | Exp B 0.4541 / 0.4917
+  - missing yarn Defect: Baseline 0.1185 / 0.1017 | Exp A 0.2477 / 0.2407 | Exp B 0.2586 / 0.2614
+  - stain Defect       : Baseline 0.3228 / 0.3464 | Exp A 0.3779 / 0.4040 | Exp B 0.4212 / 0.4617
+
+Selection Decision:
+  Experiment B (YOLO11s-seg, app/models/fabric_defect/exp_b_yolo11s_seg/best.pt)
+  achieved the highest validation Box mAP50 (0.3294), Box mAP50-95 (0.1571),
+  Mask mAP50 (0.3242), and Mask mAP50-95 (0.1262), with strong gains across all
+  four classes and ~14 ms local RTX 3050 inference speed.
+
+========================================================================
+2. FINAL UNTOUCHED TEST SET EVALUATION (SELECTED WINNER: EXP B YOLO11S-SEG)
+   Verified locally on NVIDIA GeForce RTX 3050 Laptop GPU (359 images, 367 instances)
+========================================================================
+Overall Test Metrics (Exp B vs Phase 4 Baseline):
+  - Box Precision : 0.5253  (Baseline: 0.3624, +0.1629)
+  - Box Recall    : 0.4519  (Baseline: 0.3418, +0.1101)
+  - Box mAP50     : 0.4380  (Baseline: 0.2920, +0.1460 / +50.0% relative)
+  - Box mAP50-95  : 0.2137  (Baseline: 0.1361, +0.0776 / +57.0% relative)
+  - Mask Precision: 0.4327  (Baseline: 0.2976, +0.1351)
+  - Mask Recall   : 0.4243  (Baseline: 0.3201, +0.1042)
+  - Mask mAP50    : 0.3516  (Baseline: 0.2503, +0.1013 / +40.5% relative)
+  - Mask mAP50-95 : 0.1504  (Baseline: 0.1055, +0.0449 / +42.6% relative)
+
+Per-Class Test Metrics (Exp B YOLO11s-seg):
+  Class                  | Box P  | Box R  | Box mAP50 | Box mAP50-95 | Mask P | Mask R | Mask mAP50 | Mask mAP50-95
+  Needle Mark Defect     | 0.5252 | 0.4348 |    0.3997 |       0.1587 | 0.3536 | 0.3261 |     0.1667 |        0.0491
+  hole Defect            | 0.6224 | 0.5698 |    0.5837 |       0.2911 | 0.5455 | 0.5465 |     0.5361 |        0.2233
+  missing yarn Defect    | 0.4095 | 0.3085 |    0.2699 |       0.1195 | 0.3202 | 0.3191 |     0.2092 |        0.0739
+  stain Defect           | 0.5439 | 0.4947 |    0.4985 |       0.2856 | 0.5117 | 0.5053 |     0.4942 |        0.2554
+
+Local RTX 3050 Test Inference Speed:
+  - preprocess: 1.01 ms | inference: 13.98 ms | postprocess: 1.51 ms (~16.50 ms total / ~60.6 FPS)
+
+Raw Test Confusion Matrix (rows=predicted, cols=ground truth:
+[Needle Mark, hole, missing yarn, stain, background]):
+  Pred Needle Mark : [ 68,   0,   1,   0, 3130]
+  Pred hole        : [  1,  69,   0,   2, 1729]
+  Pred missing yarn: [  5,   4,  82,   5, 5294]
+  Pred stain       : [  1,   4,   2,  69, 5102]
+  Pred background  : [ 17,   9,   9,  19,    0]
+
+Normalized Test Recall on Diagonal:
+  - Needle Mark Defect : 0.74
+  - hole Defect        : 0.80
+  - missing yarn Defect: 0.87
+  - stain Defect       : 0.73
+
+========================================================================
+3. KEY FINDINGS & DEPLOYMENT POLICY
+========================================================================
+- Total background false-positive candidate boxes before confidence tuning
+  dropped from 23,837 (Baseline) to 15,255 (Exp B), while untouched test
+  Box mAP50 rose +50.0% relative (0.2920 -> 0.4380) and Mask mAP50 rose
+  +40.5% relative (0.2503 -> 0.3516).
+- Thin linear defects ("missing yarn Defect", "Needle Mark Defect") remain
+  the hardest classes for pixel-exact mask IoU at 640x640.
+- The model continues to operate strictly as an AI inspection assistant
+  (human_review_required=True); a human quality inspector must make all
+  final accept/reject decisions.
+- Selected Checkpoint Path: app/models/fabric_defect/exp_b_yolo11s_seg/best.pt
+- Evaluation Artifacts: reports/phase-04.1-artifacts/

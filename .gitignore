@@ -43,3 +43,10 @@ Thumbs.db
 tmp/
 temp/
 *.tmp
+
+# AI service local runtime artifacts & raw ML datasets/runs
+ai-service/data/chroma/
+ai-service/data/processed/
+ai-service/runs/
+ai-service/training/*.pt
+ai-service/training/*.zip
