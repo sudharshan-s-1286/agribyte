@@ -21,9 +21,11 @@ from .config import Settings, get_settings
 from .routers.health import router as health_router
 from .routers.internal import router as internal_router
 from .routers.inventory import router as inventory_router
-from .routers import chatbot, documents, quality
+from .routers import chatbot, documents, forecasting, quality
+from .services.forecasting_service import build_forecasting_service
 from .services.llm_service import create_llm_provider
 from .services.rag_service import build_rag_service
+from .services.vision_service import FabricDefectVisionService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,12 +44,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings,
         llm_provider=create_llm_provider(settings),
     )
+    app.state.vision_service = FabricDefectVisionService(settings=settings)
+    app.state.forecasting_service = build_forecasting_service(settings=settings)
 
     app.include_router(health_router)
     app.include_router(internal_router)
     app.include_router(inventory_router)
     app.include_router(chatbot.router)
     app.include_router(documents.router)
+    app.include_router(forecasting.router)
     app.include_router(quality.router)
 
     @app.exception_handler(RequestValidationError)

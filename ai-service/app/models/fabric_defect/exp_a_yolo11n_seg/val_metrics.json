@@ -1,0 +1,157 @@
+{
+  "experiment": "exp_a_yolo11n_seg",
+  "architecture": "YOLO11n-seg",
+  "init_weights": "app\\models\\fabric_defect\\best.pt",
+  "checkpoint_path": "app\\models\\fabric_defect\\exp_a_yolo11n_seg\\best.pt",
+  "prior_epochs": 30,
+  "target_new_epochs": 70,
+  "epochs_completed_this_run": 70,
+  "cumulative_epochs": 100,
+  "early_stopped": false,
+  "patience": 20,
+  "batch_size_used": 8,
+  "oom_fallback_events": [],
+  "lr0": 0.001,
+  "cos_lr": true,
+  "seed": 42,
+  "amp": true,
+  "training_duration_seconds": 2632.79,
+  "peak_torch_vram_allocated_mb": 1396.22,
+  "hardware_before": {
+    "torch_version": "2.11.0+cu128",
+    "cuda_available": true,
+    "cpu_logical_cores": 12,
+    "ram_total_gb": 15.4,
+    "ram_available_gb": 4.77,
+    "nvidia_smi": {
+      "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "temperature_c": 48,
+      "vram_used_mb": 0,
+      "vram_total_mb": 4096,
+      "gpu_util_percent": 0
+    }
+  },
+  "hardware_after": {
+    "torch_version": "2.11.0+cu128",
+    "cuda_available": true,
+    "cpu_logical_cores": 12,
+    "ram_total_gb": 15.4,
+    "ram_available_gb": 4.64,
+    "nvidia_smi": {
+      "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "temperature_c": 74,
+      "vram_used_mb": 179,
+      "vram_total_mb": 4096,
+      "gpu_util_percent": 0
+    }
+  },
+  "validation": {
+    "box": {
+      "precision": 0.447,
+      "recall": 0.3621,
+      "map50": 0.3191,
+      "map50_95": 0.1472,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.3675,
+          "recall": 0.2574,
+          "map50": 0.1834,
+          "map50_95": 0.0701
+        },
+        "hole Defect": {
+          "precision": 0.5381,
+          "recall": 0.4824,
+          "map50": 0.4673,
+          "map50_95": 0.1917
+        },
+        "missing yarn Defect": {
+          "precision": 0.4182,
+          "recall": 0.2927,
+          "map50": 0.2477,
+          "map50_95": 0.1145
+        },
+        "stain Defect": {
+          "precision": 0.4642,
+          "recall": 0.4159,
+          "map50": 0.3779,
+          "map50_95": 0.2125
+        }
+      }
+    },
+    "mask": {
+      "precision": 0.398,
+      "recall": 0.3405,
+      "map50": 0.2831,
+      "map50_95": 0.1102,
+      "per_class": {
+        "Needle Mark Defect": {
+          "precision": 0.2123,
+          "recall": 0.1584,
+          "map50": 0.0596,
+          "map50_95": 0.016
+        },
+        "hole Defect": {
+          "precision": 0.495,
+          "recall": 0.4588,
+          "map50": 0.4283,
+          "map50_95": 0.1602
+        },
+        "missing yarn Defect": {
+          "precision": 0.4073,
+          "recall": 0.3049,
+          "map50": 0.2407,
+          "map50_95": 0.0737
+        },
+        "stain Defect": {
+          "precision": 0.4773,
+          "recall": 0.44,
+          "map50": 0.404,
+          "map50_95": 0.1909
+        }
+      }
+    },
+    "speed_ms": {
+      "preprocess": 1.14,
+      "inference": 7.0,
+      "loss": 0.0,
+      "postprocess": 1.38
+    },
+    "confusion_matrix_raw": [
+      [
+        60.0,
+        0.0,
+        3.0,
+        3.0,
+        3581.0
+      ],
+      [
+        0.0,
+        67.0,
+        2.0,
+        2.0,
+        1999.0
+      ],
+      [
+        14.0,
+        0.0,
+        60.0,
+        5.0,
+        6237.0
+      ],
+      [
+        2.0,
+        2.0,
+        6.0,
+        75.0,
+        5673.0
+      ],
+      [
+        25.0,
+        16.0,
+        11.0,
+        15.0,
+        0.0
+      ]
+    ]
+  }
+}

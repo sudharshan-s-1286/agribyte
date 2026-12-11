@@ -186,14 +186,21 @@ class ExpressLiveErpProvider(BaseLiveErpProvider):
                 auth_context=auth_context,
                 params=params,
             )
+            payload = response.payload
+            is_empty_payload = payload is None or payload == [] or payload == {}
+            message = (
+                f"Express backend returned an empty {tool_def.domain} dataset (0 records)."
+                if is_empty_payload
+                else f"Retrieved live {tool_def.domain} data from Express backend."
+            )
             return ToolExecutionResult(
                 tool_name=tool_def.name,
                 domain=tool_def.domain,
                 status="ok",
                 available=True,
                 source="express_erp_api",
-                message=f"Retrieved live {tool_def.domain} data from Express backend.",
-                data=response.payload,
+                message=message,
+                data=payload,
                 endpoint_configured=True,
             )
         except ExpressAuthError as exc:

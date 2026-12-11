@@ -191,6 +191,77 @@ class Settings(BaseSettings):
         description="When true and an LLM is configured, use LLM-assisted intent/tool classification.",
     )
 
+    # Phase 4 / 4.1: Fabric Defect Vision Inspection
+    fabric_defect_model_path: str = Field(
+        default="app/models/fabric_defect/exp_b_yolo11s_seg/best.pt",
+        description="Filesystem path to the selected trained YOLO segmentation fabric defect checkpoint.",
+    )
+    fabric_defect_confidence_threshold: float = Field(
+        default=0.25,
+        ge=0.01,
+        le=0.99,
+        description="Default confidence threshold for fabric defect detections.",
+    )
+    fabric_defect_iou_threshold: float = Field(
+        default=0.45,
+        ge=0.05,
+        le=0.95,
+        description="NMS IoU threshold for fabric defect detections.",
+    )
+    fabric_defect_imgsz: int = Field(
+        default=640,
+        ge=128,
+        le=1280,
+        description="Inference image size passed to the YOLO segmentation model.",
+    )
+    fabric_defect_device: str = Field(
+        default="auto",
+        description="Inference device ('auto', 'cpu', or CUDA device index like '0').",
+    )
+    max_quality_image_size_mb: int = Field(
+        default=10,
+        ge=1,
+        le=50,
+        description="Maximum allowed uploaded fabric image size in megabytes.",
+    )
+    allowed_quality_image_extensions: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [".jpg", ".jpeg", ".png", ".bmp", ".webp"],
+        description="Allowed uploaded fabric image file extensions.",
+    )
+
+    # Phase 7: Demand Forecasting
+    express_demand_history_endpoint: str = Field(
+        default="",
+        description=(
+            "Optional agreed relative Express GET endpoint path for historical product demand "
+            "(empty until contracted with the Express backend developer)."
+        ),
+    )
+    forecast_min_observations_ma: int = Field(
+        default=3,
+        ge=2,
+        le=30,
+        description="Minimum historical periods required for Moving Average / Weighted Moving Average.",
+    )
+    forecast_default_ma_window: int = Field(
+        default=3,
+        ge=2,
+        le=30,
+        description="Default window length for Moving Average / Weighted Moving Average.",
+    )
+    forecast_min_seasonal_cycles: int = Field(
+        default=2,
+        ge=2,
+        le=10,
+        description="Minimum complete seasonal cycles required for Seasonal Naive and Holt-Winters.",
+    )
+    forecast_max_horizon: int = Field(
+        default=36,
+        ge=1,
+        le=365,
+        description="Maximum allowed forecast horizon periods.",
+    )
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,
         env_file_encoding="utf-8",
@@ -202,6 +273,33 @@ class Settings(BaseSettings):
     def max_upload_file_size_bytes(self) -> int:
         """Return maximum allowed upload size in bytes."""
         return self.max_upload_file_size_mb * 1024 * 1024
+
+    @property
+    def max_quality_image_size_bytes(self) -> int:
+        """Return maximum allowed fabric image upload size in bytes."""
+        return self.max_quality_image_size_mb * 1024 * 1024
+
+    @property
+    def resolved_fabric_defect_model_path(self) -> Path:
+        """Resolve the configured model checkpoint path against the project root."""
+        raw = Path(self.fabric_defect_model_path)
+        return raw if raw.is_absolute() else (PROJECT_ROOT / raw)
+
+    @field_validator("debug", mode="before")
+    @classmethod
+    def parse_debug_flag(cls, value: Any) -> bool:
+        """Accept standard booleans and gracefully coerce log-level env strings like DEBUG=WARN."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in {"true", "1", "yes", "on", "debug"}:
+                return True
+            if lowered in {"false", "0", "no", "off", "", "warn", "warning", "info", "error", "critical"}:
+                return False
+        raise ValueError("DEBUG must be a boolean or recognized log-level string.")
 
     @field_validator("cors_origins", mode="before")
     @classmethod
@@ -222,7 +320,7 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("CORS_ORIGINS must be a comma-separated string or list of origins.")
 
-    @field_validator("allowed_document_extensions", mode="before")
+    @field_validator("allowed_document_extensions", "allowed_quality_image_extensions", mode="before")
     @classmethod
     def parse_allowed_extensions(cls, value: Any) -> list[str]:
         """Normalize allowed document extensions from string or sequence."""

@@ -119,6 +119,9 @@ class ExpressApiClient:
         """Return True if an Express base URL has been configured."""
         return bool(self.base_url)
 
+    def __repr__(self) -> str:
+        return f"ExpressApiClient(base_url={self.base_url!r}, timeout_seconds={self.timeout_seconds})"
+
     def get_json(
         self,
         path: str,
@@ -145,9 +148,13 @@ class ExpressApiClient:
                     headers=headers,
                     params=clean_params or None,
                     timeout=self.timeout_seconds,
+                    follow_redirects=False,
                 )
             else:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
+                with httpx.Client(
+                    timeout=self.timeout_seconds,
+                    follow_redirects=False,
+                ) as client:
                     response = client.get(
                         url,
                         headers=headers,
@@ -173,6 +180,11 @@ class ExpressApiClient:
         if response.status_code == 403:
             raise ExpressForbiddenError(
                 "Access denied by Express backend permissions for this live ERP query."
+            )
+        if 300 <= response.status_code < 400:
+            raise ExpressHttpError(
+                status_code=response.status_code,
+                message=f"Express backend returned HTTP {response.status_code} (redirects are not followed).",
             )
         if response.status_code >= 400:
             raise ExpressHttpError(

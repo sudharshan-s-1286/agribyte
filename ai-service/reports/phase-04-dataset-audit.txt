@@ -1,0 +1,104 @@
+PHASE 4 DATASET AUDIT REPORT — FABRIC DEFECT DETECTION & SEGMENTATION
+Project: Rural Manufacturing ERP — Independent AI Service (E:\ai-service)
+Date: 2026-12-11
+
+========================================================================
+1. DATASET LOCATION & PROVENANCE
+========================================================================
+- Local Dataset Directory: E:\fabric (kept strictly read-only / unmodified)
+- Config File: E:\fabric\data.yaml
+- Roboflow Source Metadata:
+  - Workspace: sabbir-ahmed-rony-s-workspace
+  - Project: febric-defect-detection-and-segm (Version 9)
+  - License: CC BY 4.0
+  - Export Note (README.roboflow.txt): "annotated in YOLOv11 format",
+    pre-processed with EXIF auto-orientation, fit-within 640x640 resize,
+    and auto-contrast stretching; no offline augmentations applied.
+
+========================================================================
+2. TOTAL COUNTS & SPLIT BREAKDOWN (ORIGINAL ROBOFLOW EXPORT)
+========================================================================
+- Total Images: 2,407 (100% JPEG, RGB)
+- Total Label Files: 2,407 (.txt)
+- Split Distribution:
+  - train : 1,685 images | 1,685 labels | 431 empty labels (background) | 1,714 polygon annotations
+  - valid :   364 images |   364 labels |  94 empty labels (background) |   395 polygon annotations
+  - test  :   358 images |   358 labels |  88 empty labels (background) |   393 polygon annotations
+- Background / Defect-Free Images (empty .txt): 613 / 2,407 (25.47%)
+
+========================================================================
+3. IMAGE FORMATS & DIMENSIONS
+========================================================================
+- File Format: JPEG (2,407 / 2,407 = 100%)
+- Color Mode: RGB (2,407 / 2,407 = 100%)
+- Observed Image Dimensions (Width x Height):
+  - 640x480 : 737 images
+  - 640x640 : 583 images
+  - 480x640 : 433 images
+  - 360x640 : 379 images
+  - 640x360 : 269 images
+  - Other near-640 aspect ratios (577x640, 579x640, 565x640, 534x640, 640x535, 640x613): 6 images (1 each)
+  - Total unique resolutions: 11
+
+========================================================================
+4. DEFECT CATEGORIES & CLASS DISTRIBUTION
+========================================================================
+Number of Defect Classes (nc): 4
+Class Mapping (from E:\fabric\data.yaml):
+  0: Needle Mark Defect
+  1: hole Defect
+  2: missing yarn Defect
+  3: stain Defect
+
+Instance Counts (Polygons) and Image Counts per Split:
+  [0] Needle Mark Defect  | instances: train=503, valid= 64, test= 69, total=636 | images: train=385, valid=44, test=48, total=477
+  [1] hole Defect         | instances: train=379, valid= 91, test= 98, total=568 | images: train=306, valid=76, test=77, total=459
+  [2] missing yarn Defect | instances: train=363, valid=103, test=114, total=580 | images: train=334, valid=80, test=97, total=511
+  [3] stain Defect        | instances: train=469, valid=137, test=112, total=718 | images: train=275, valid=79, test=75, total=429
+
+Total Annotated Defect Instances: 2,502
+
+========================================================================
+5. ANNOTATION FORMAT & TASK SUITABILITY
+========================================================================
+- Annotation Format: YOLO polygon instance segmentation (.txt per image)
+  Each non-empty line contains: <class_id> <x1> <y1> <x2> <y2> ... <xn> <yn>
+  with normalized coordinates in [0.0, 1.0].
+- Bounding-box-only (4-coord) lines: 0
+- Polygon segmentation (>= 6 even coords) lines: 2,502
+- Mixed bbox+polygon label files: 0
+- Task Conclusion:
+  Annotations are 100% pixel-polygon instance segmentation masks (which also
+  encompass bounding boxes). Therefore, a lightweight pretrained YOLO instance
+  segmentation architecture (e.g., YOLO11n-seg) is the most suitable choice,
+  providing defect classes, confidence scores, bounding boxes, and masks.
+
+========================================================================
+6. DATA INTEGRITY, MISSING DATA & LEAKAGE CHECKS
+========================================================================
+- Corrupt / Unreadable Images: 0
+- Images Missing Label Files: 0
+- Orphan Label Files (no matching image): 0
+- Invalid / Out-of-Range / Bad-Class Label Lines: 0
+- Exact Binary Duplicates (SHA-256 across all splits): 0
+- Roboflow Base-Stem Grouping Check (.rf.<hash> prefix):
+  - Total unique base stems: 2,190 across 2,407 images
+  - Cross-split base stems found: 14 base stems (all IMG_20260714_20xxxx_jpg
+    with multiple Roboflow-exported variants appearing across train and
+    valid/test splits).
+  - Mitigation Required in Training Pipeline:
+    Create a separate processed dataset copy (e.g. data/processed/fabric_defect/)
+    using a deterministic, group-stratified split keyed by base stem (seed=42)
+    so zero base stems ever cross train/validation/test boundaries, while
+    leaving E:\fabric completely untouched.
+
+========================================================================
+7. HARDWARE AUDIT & MODEL SELECTION IMPLICATIONS
+========================================================================
+- CPU: AMD Ryzen 5 5600H with Radeon Graphics (6 cores / 12 logical CPUs)
+- GPU: NVIDIA GeForce RTX 3050 Laptop GPU (4,096 MiB / 4 GB VRAM, Driver 610.47, CUDA 13.3 UMD)
+- System RAM: 16.54 GB total (~5.11 GB free at audit time)
+- Implication:
+  Use a lightweight pretrained segmentation model (yolo11n-seg.pt, imgsz=640,
+  small batch size such as 8, AMP enabled when CUDA torch is active) to fit
+  comfortably within 4 GB VRAM and constrained system RAM.

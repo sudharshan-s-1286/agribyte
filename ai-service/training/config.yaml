@@ -1,0 +1,59 @@
+# Phase 4 — Fabric Defect Detection & Segmentation Training Configuration
+# Stored separately from runtime FastAPI application code.
+
+dataset:
+  source_dir: "E:\\fabric"
+  processed_dir: "data/processed/fabric_defect"
+  group_by_base_stem: true
+  split_ratios:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  seed: 42
+  class_names:
+    - "Needle Mark Defect"
+    - "hole Defect"
+    - "missing yarn Defect"
+    - "stain Defect"
+
+model:
+  task: "segment"
+  architecture: "YOLO11n-seg"
+  pretrained_weights: "training/yolo11n-seg.pt"
+  imgsz: 640
+
+training:
+  epochs: 30
+  patience: 10
+  batch: 8
+  workers: 2
+  optimizer: "AdamW"
+  lr0: 0.002
+  lrf: 0.01
+  weight_decay: 0.0005
+  amp: true
+  cache: false
+  seed: 42
+  deterministic: true
+  # Defect-preserving augmentations (avoid mixup/copy_paste/erasing that distort or hide small defects)
+  hsv_h: 0.01
+  hsv_s: 0.2
+  hsv_v: 0.2
+  degrees: 10.0
+  translate: 0.05
+  scale: 0.15
+  shear: 0.0
+  perspective: 0.0
+  flipud: 0.5
+  fliplr: 0.5
+  mosaic: 0.3
+  mixup: 0.0
+  copy_paste: 0.0
+  erasing: 0.0
+
+artifacts:
+  runs_dir: "runs/fabric_defect"
+  run_name: "yolo11n_seg_baseline"
+  checkpoint_output_dir: "app/models/fabric_defect"
+  checkpoint_filename: "best.pt"
+  evaluation_output_dir: "reports/phase-04-artifacts"
