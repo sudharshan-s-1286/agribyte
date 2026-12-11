@@ -25,6 +25,7 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
   delete process.env.AI_SERVICE_URL;
   delete process.env.AI_INTERNAL_KEY;
+  delete process.env.AI_CHATBOT_TIMEOUT_MS;
   resetEnvCache();
   await clearDatabase();
 });
@@ -127,4 +128,26 @@ test('POST /api/ai/chatbot handles unavailable AI service and timeout cleanly', 
   expect(timeout.status).toBe(504);
   expect(timeout.body.success).toBe(false);
   expect(timeout.body.error.code).toBe('AI_TIMEOUT');
+});
+
+test('requestChatbotAsk defaults to 60000 ms timeout and respects AI_CHATBOT_TIMEOUT_MS', async () => {
+  const { requestChatbotAsk } = await import('../src/modules/ai/ai.client.js');
+  process.env.AI_SERVICE_URL = 'http://127.0.0.1:8001';
+  process.env.AI_INTERNAL_KEY = 'super-secret-internal-key';
+  resetEnvCache();
+
+  globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ answer: 'ok' }) });
+  const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+
+  await requestChatbotAsk({ question: 'Default timeout?' });
+  expect(setTimeoutSpy.mock.calls.some((call) => call[1] === 60000)).toBe(true);
+
+  setTimeoutSpy.mockClear();
+  process.env.AI_CHATBOT_TIMEOUT_MS = '45000';
+  resetEnvCache();
+
+  await requestChatbotAsk({ question: 'Override timeout?' });
+  expect(setTimeoutSpy.mock.calls.some((call) => call[1] === 45000)).toBe(true);
+
+  setTimeoutSpy.mockRestore();
 });

@@ -89,7 +89,8 @@ export async function requestChatbotAsk({ question, authorization }) {
   }
 
   const url = `${base}/api/v1/chatbot/ask`;
-  const timeoutMs = Number(env.AI_CHATBOT_TIMEOUT_MS ?? 15000);
+  const rawTimeout = Number(env.AI_CHATBOT_TIMEOUT_MS ?? process.env.AI_CHATBOT_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 60000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
