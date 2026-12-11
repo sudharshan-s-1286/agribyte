@@ -12,6 +12,7 @@ QUERY_PREFIX = "query: "
 
 _SHARED_MODELS: dict[tuple[str, str], Any] = {}
 _SHARED_MODEL_LOCK = threading.Lock()
+_SHARED_ENCODE_LOCK = threading.Lock()
 
 
 def clear_shared_embedding_models() -> None:
@@ -146,28 +147,29 @@ class EmbeddingService:
         model = self._get_model()
         results: list[list[float]] = []
         step = max(1, self.batch_size)
-        for start in range(0, len(formatted_texts), step):
-            batch = formatted_texts[start : start + step]
-            try:
-                raw_vectors = model.encode(
-                    batch,
-                    batch_size=step,
-                    normalize_embeddings=True,
-                    show_progress_bar=False,
-                )
-            except MemoryError as exc:
-                gc.collect()
-                raise EmbeddingModelError(
-                    f"Out of memory while generating embeddings with '{self.model_name}': {exc}"
-                ) from exc
-            except Exception as exc:
-                raise EmbeddingModelError(
-                    f"Failed to generate embeddings with '{self.model_name}': {exc}"
-                ) from exc
+        with _SHARED_ENCODE_LOCK:
+            for start in range(0, len(formatted_texts), step):
+                batch = formatted_texts[start : start + step]
+                try:
+                    raw_vectors = model.encode(
+                        batch,
+                        batch_size=step,
+                        normalize_embeddings=True,
+                        show_progress_bar=False,
+                    )
+                except MemoryError as exc:
+                    gc.collect()
+                    raise EmbeddingModelError(
+                        f"Out of memory while generating embeddings with '{self.model_name}': {exc}"
+                    ) from exc
+                except Exception as exc:
+                    raise EmbeddingModelError(
+                        f"Failed to generate embeddings with '{self.model_name}': {exc}"
+                    ) from exc
 
-            if hasattr(raw_vectors, "tolist"):
-                results.extend(raw_vectors.tolist())
-            else:
-                results.extend([float(value) for value in vector] for vector in raw_vectors)
-            del raw_vectors
+                if hasattr(raw_vectors, "tolist"):
+                    results.extend(raw_vectors.tolist())
+                else:
+                    results.extend([float(value) for value in vector] for vector in raw_vectors)
+                del raw_vectors
         return results

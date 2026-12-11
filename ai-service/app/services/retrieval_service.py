@@ -75,6 +75,14 @@ class RetrievalService:
         elif len(filters) > 1:
             where = {"$and": [{k: v} for k, v in filters.items()]}
 
+        if self._vector_store_service.count() == 0:
+            return RetrievalResult(
+                query=cleaned_question,
+                top_k=resolved_top_k,
+                chunks=[],
+                filters_applied=filters,
+            )
+
         query_embedding = self._embedding_service.embed_query(cleaned_question)
         raw_matches = self._vector_store_service.query(
             query_embedding=query_embedding,

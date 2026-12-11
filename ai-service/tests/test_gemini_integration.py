@@ -129,6 +129,7 @@ def test_gemini_missing_api_key_falls_back_gracefully(tmp_path: Path) -> None:
 
     ask_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "test-internal-key"},
         json={"question": "What is the weaving workflow?"},
     )
     assert ask_resp.status_code == 200
@@ -201,6 +202,7 @@ def test_gemini_successful_rag_and_combined_generation(tmp_path: Path) -> None:
 
     rag_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "test-internal-key"},
         json={"question": "What is the weaving workflow?"},
     )
     assert rag_resp.status_code == 200
@@ -223,6 +225,7 @@ def test_gemini_successful_rag_and_combined_generation(tmp_path: Path) -> None:
     # Verify Phase 3 live ERP routing still works alongside Gemini
     erp_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "test-internal-key"},
         json={"question": "What is our current raw cotton inventory stock?"},
     )
     assert erp_resp.status_code == 200
@@ -271,6 +274,7 @@ def test_gemini_auth_and_rate_limit_errors_never_leak_key(
     )
     resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "test-internal-key"},
         json={"question": "What is the weaving workflow?"},
     )
     assert resp.status_code == 502
@@ -301,6 +305,7 @@ def test_gemini_timeout_error_never_leaks_key(tmp_path: Path) -> None:
     )
     resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "test-internal-key"},
         json={"question": "What is the weaving workflow?"},
     )
     assert resp.status_code == 502

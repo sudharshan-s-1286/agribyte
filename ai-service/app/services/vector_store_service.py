@@ -5,9 +5,6 @@ from pathlib import Path
 import threading
 from typing import Any
 
-import chromadb
-from chromadb.config import Settings as ChromaSettings
-
 from app.config import Settings, get_settings
 from app.services.chunking_service import DocumentChunk
 
@@ -68,6 +65,9 @@ class VectorStoreService:
             if self._collection is None:
                 try:
                     if self._client is None:
+                        import chromadb
+                        from chromadb.config import Settings as ChromaSettings
+
                         persist_path = Path(self.persist_directory)
                         persist_path.mkdir(parents=True, exist_ok=True)
                         self._client = chromadb.PersistentClient(

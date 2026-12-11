@@ -226,6 +226,7 @@ def test_chatbot_ask_without_llm_configured(tmp_path: Path) -> None:
 
     ask_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-key"},
         json={"question": "What is the production workflow?"},
     )
     assert ask_resp.status_code == 200
@@ -270,6 +271,7 @@ def test_chatbot_ask_with_mocked_llm_and_empty_retrieval(tmp_path: Path) -> None
     # Matching question calls mocked LLM
     ok_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-key"},
         json={"question": "What is the production workflow?"},
     )
     assert ok_resp.status_code == 200
@@ -284,6 +286,7 @@ def test_chatbot_ask_with_mocked_llm_and_empty_retrieval(tmp_path: Path) -> None
     # Unrelated question (e.g., live stock/wages) must NOT call LLM or fabricate answers
     empty_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-key"},
         json={"question": "How many workers were paid wages today?"},
     )
     assert empty_resp.status_code == 200
@@ -309,7 +312,11 @@ def test_chatbot_ask_validation_and_upstream_error(tmp_path: Path) -> None:
     )
     client = TestClient(app)
 
-    blank_resp = client.post("/api/v1/chatbot/ask", json={"question": "   "})
+    blank_resp = client.post(
+        "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-key"},
+        json={"question": "   "},
+    )
     assert blank_resp.status_code == 422
 
     client.post(
@@ -320,6 +327,7 @@ def test_chatbot_ask_validation_and_upstream_error(tmp_path: Path) -> None:
 
     err_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-key"},
         json={"question": "What is the cotton spinning workflow?"},
     )
     assert err_resp.status_code == 502

@@ -14,7 +14,7 @@ Never connects directly to MongoDB.
 - `GET /api/v1/chatbot/status` — Chatbot module status.
 - `GET /api/v1/chatbot/tools` — List registered read-only ERP query tools and Express configuration status.
 - `GET /api/v1/chatbot/llm-health` — Diagnostic check for configured LLM provider connectivity.
-- `POST /api/v1/chatbot/ask` — Ask a question routed across Document RAG, read-only Express ERP tools, or both (`{ "question": "..." }`).
+- `POST /api/v1/chatbot/ask` — Ask a question routed across Document RAG, read-only Express ERP tools, or both (`{ "question": "..." }`) *(requires `X-Internal-API-Key`; the Node proxy forwards the caller's `Authorization` header for live ERP tools)*.
 - `POST /api/v1/documents/ingest` — Upload & index a `.pdf`, `.docx`, or `.txt` document into ChromaDB *(requires `X-Internal-API-Key`)*.
 - `GET /api/v1/documents` — List ingested documents and chunk counts *(requires `X-Internal-API-Key`)*.
 - `GET /api/v1/quality/status` — Quality vision scaffolding status.

@@ -74,6 +74,7 @@ const rawEnvSchema = z
       .optional()
       .transform((value) => (value === '' ? undefined : value)),
     AI_TIMEOUT_MS: z.coerce.number().int().min(1).max(30000).default(3000),
+    AI_CHATBOT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).optional(),
   });
 
 /** @typedef {z.infer<typeof rawEnvSchema>} RawEnv */
@@ -183,6 +184,7 @@ export function parseEnv(source = process.env) {
     AI_SERVICE_URL,
     AI_INTERNAL_KEY: base.AI_INTERNAL_KEY,
     AI_TIMEOUT_MS: base.AI_TIMEOUT_MS,
+    AI_CHATBOT_TIMEOUT_MS: base.AI_CHATBOT_TIMEOUT_MS,
   };
 }
 

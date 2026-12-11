@@ -7,9 +7,6 @@ from pathlib import Path
 import re
 from typing import Iterable
 
-from docx import Document as DocxDocument
-import pymupdf
-
 from app.config import Settings, get_settings
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -140,6 +137,8 @@ class DocumentIngestionService:
 
     def _extract_pdf(self, content: bytes) -> list[ExtractedPage]:
         """Extract text page by page from a PDF using PyMuPDF."""
+        import pymupdf
+
         pages: list[ExtractedPage] = []
         try:
             with pymupdf.open(stream=content, filetype="pdf") as pdf_doc:
@@ -158,6 +157,8 @@ class DocumentIngestionService:
 
     def _extract_docx(self, content: bytes) -> list[ExtractedPage]:
         """Extract paragraph and table text from a DOCX file using python-docx."""
+        from docx import Document as DocxDocument
+
         try:
             doc = DocxDocument(BytesIO(content))
             parts: list[str] = []

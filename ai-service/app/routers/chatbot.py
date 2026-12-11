@@ -4,7 +4,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 
 from app.config import Settings
-from app.dependencies import get_app_settings, get_llm_provider, get_rag_service
+from app.dependencies import (
+    get_app_settings,
+    get_llm_provider,
+    get_rag_service,
+    verify_internal_api_key,
+)
 from app.schemas.rag import (
     ChatbotAskRequest,
     ChatbotAskResponse,
@@ -154,6 +159,7 @@ def check_llm_health(
     "/ask",
     response_model=ChatbotAskResponse,
     summary="Ask the Document RAG & Live ERP chatbot",
+    dependencies=[Depends(verify_internal_api_key)],
 )
 def ask_chatbot(
     payload: ChatbotAskRequest,

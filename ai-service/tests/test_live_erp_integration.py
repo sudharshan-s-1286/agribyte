@@ -369,7 +369,10 @@ def test_chatbot_live_erp_and_combined_endpoints(tmp_path: Path) -> None:
     # Combined query retrieves both document citation and live Express ERP summary
     combined_resp = client.post(
         "/api/v1/chatbot/ask",
-        headers={"Authorization": "Bearer manager-jwt-token"},
+        headers={
+            "Authorization": "Bearer manager-jwt-token",
+            "X-Internal-API-Key": "express-internal-key",
+        },
         json={
             "question": (
                 "According to our quality policy, what is the defect limit "
@@ -393,7 +396,10 @@ def test_chatbot_live_erp_and_combined_endpoints(tmp_path: Path) -> None:
     # Forbidden live ERP query does NOT call LLM and never fabricates financial figures
     forbidden_resp = client.post(
         "/api/v1/chatbot/ask",
-        headers={"Authorization": "Bearer artisan-jwt-token"},
+        headers={
+            "Authorization": "Bearer artisan-jwt-token",
+            "X-Internal-API-Key": "express-internal-key",
+        },
         json={"question": "Show payment and invoice summary"},
     )
     assert forbidden_resp.status_code == 200
@@ -407,6 +413,7 @@ def test_chatbot_live_erp_and_combined_endpoints(tmp_path: Path) -> None:
     # Unconfigured tool domain (inventory_summary not in fixture_paths) reports unavailable cleanly
     unconf_tool_resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-internal-key"},
         json={"question": "What is our current inventory stock?"},
     )
     assert unconf_tool_resp.status_code == 200
@@ -444,6 +451,8 @@ def test_combined_prompt_injection_delimiters_neutralized_for_erp_data() -> None
 def test_default_app_routes_live_erp_unavailable_without_llm(tmp_path: Path) -> None:
     """Default app with empty EXPRESS_API_BASE_URL must explain live ERP unavailability."""
     settings = Settings(
+        _env_file=None,
+        internal_api_key="express-internal-key",
         chroma_persist_directory=str(tmp_path / "chroma_default"),
         express_api_base_url="",
         llm_provider="none",
@@ -453,6 +462,7 @@ def test_default_app_routes_live_erp_unavailable_without_llm(tmp_path: Path) -> 
 
     resp = client.post(
         "/api/v1/chatbot/ask",
+        headers={"X-Internal-API-Key": "express-internal-key"},
         json={"question": "What is the current production batch status?"},
     )
     assert resp.status_code == 200
