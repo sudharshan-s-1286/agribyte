@@ -180,3 +180,61 @@ def test_retrieval_handles_empty_collection_and_no_relevant_matches(tmp_path: Pa
 
     unrelated = retrieval.retrieve("What is the weaving workflow?", top_k=3, max_distance=0.4)
     assert unrelated.chunks == []
+
+
+def test_embedding_service_singleton_lazy_loading_and_batch_size_four(monkeypatch) -> None:
+    """Default embedding batch size is 4 and the model is loaded once lazily as a singleton."""
+    from app.config import Settings
+    from app.services.embedding_service import (
+        EmbeddingModelError,
+        EmbeddingService,
+        clear_shared_embedding_models,
+    )
+
+    clear_shared_embedding_models()
+    settings = Settings(_env_file=None)
+    assert settings.embedding_batch_size == 4
+
+    load_calls = []
+    encode_batch_lengths = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name: str, device: str = "cpu") -> None:
+            load_calls.append((model_name, device))
+
+        def encode(self, texts, batch_size: int = 4, normalize_embeddings: bool = True, show_progress_bar: bool = False):
+            encode_batch_lengths.append(len(texts))
+            return [[0.5, 0.5] for _ in texts]
+
+    import sentence_transformers
+
+    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", FakeSentenceTransformer)
+
+    svc1 = EmbeddingService(settings=settings)
+    svc2 = EmbeddingService(settings=settings)
+    # Lazy: not loaded on __init__
+    assert load_calls == []
+
+    vectors = svc1.embed_passages([f"chunk {i}" for i in range(6)])
+    assert len(vectors) == 6
+    assert encode_batch_lengths == [4, 2]
+    assert len(load_calls) == 1
+
+    # Second service reuses the singleton without reloading
+    q_vec = svc2.embed_query("test query")
+    assert q_vec == [0.5, 0.5]
+    assert len(load_calls) == 1
+
+    # MemoryError during encoding is converted cleanly to EmbeddingModelError
+    class OomModel:
+        def encode(self, *args, **kwargs):
+            raise MemoryError("simulated OOM")
+
+    oom_svc = EmbeddingService(model=OomModel(), settings=settings)
+    try:
+        oom_svc.embed_query("oom query")
+        raise AssertionError("Expected EmbeddingModelError on MemoryError")
+    except EmbeddingModelError as exc:
+        assert "Out of memory" in str(exc)
+    finally:
+        clear_shared_embedding_models()

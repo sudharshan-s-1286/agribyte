@@ -102,7 +102,7 @@ class Settings(BaseSettings):
         description="Torch/inference device for embeddings (cpu recommended).",
     )
     embedding_batch_size: int = Field(
-        default=32,
+        default=4,
         ge=1,
         le=256,
         description="Batch size for passage embedding generation.",
