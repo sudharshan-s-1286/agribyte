@@ -14,7 +14,7 @@ import * as qualityService from '../quality/quality.service.js';
 import * as wagesService from '../wages/wages.service.js';
 import * as dashboardService from '../dashboard/dashboard.service.js';
 import * as reportsService from '../reports/reports.service.js';
-import { requestInventoryRecommendation } from './ai.client.js';
+import { requestChatbotAsk, requestInventoryRecommendation } from './ai.client.js';
 
 const NUMERIC_FIELDS = ['requiredQty', 'available', 'shortage', 'projectedAfter', 'recommendedQty'];
 const EPSILON = 1e-6;
@@ -326,4 +326,17 @@ export async function askAssistant(question, role) {
   };
 }
 
-export default { getInventoryRecommendation, listToolsForRole, askAssistant };
+export async function askVishwaChatbot(question, { authorization } = {}) {
+  const result = await requestChatbotAsk({ question, authorization });
+  if (!result.ok) {
+    const code = result.reason === 'timeout'
+      ? 'AI_TIMEOUT'
+      : (result.reason === 'not_configured' || result.reason === 'unavailable')
+        ? 'AI_UNAVAILABLE'
+        : 'AI_UPSTREAM_ERROR';
+    throw new AppError(code, result.status ?? 502, result.message ?? 'AI chatbot request failed.');
+  }
+  return result.data;
+}
+
+export default { getInventoryRecommendation, listToolsForRole, askAssistant, askVishwaChatbot };

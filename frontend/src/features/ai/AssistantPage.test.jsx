@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '../../i18n/index.js';
 import { AssistantPage } from './AssistantPage.jsx';
 
-const aiApi = vi.hoisted(() => ({ getAiTools: vi.fn(), askAi: vi.fn() }));
+const aiApi = vi.hoisted(() => ({ getAiTools: vi.fn(), askAi: vi.fn(), askChatbot: vi.fn() }));
 vi.mock('../../api/ai.js', () => aiApi);
 
 function renderPage() {
@@ -42,4 +42,34 @@ test('AssistantPage renders Rule-based badge, suggested chips, and live tool ans
   fireEvent.click(screen.getByRole('button', { name: 'What is short for ORD-2026-0001?' }));
   await waitFor(() => expect(screen.getByText('ORD-2026-0001 is short of 2 material(s).')).toBeTruthy());
   expect(screen.getByText(/get_material_shortages/)).toBeTruthy();
+});
+
+test('Vishwa Chatbot tab sends message, handles error/retry, and clears conversation', async () => {
+  aiApi.askChatbot
+    .mockRejectedValueOnce(new Error('AI service unavailable'))
+    .mockResolvedValueOnce({
+      answer: 'Weaving is followed by dyeing and finishing.',
+      sources: [{ document_id: 'doc-1', source: 'sop.pdf' }],
+      route_type: 'document_rag',
+      warnings: [],
+    });
+
+  renderPage();
+  fireEvent.click(screen.getByRole('tab', { name: 'Vishwa Chatbot' }));
+  expect(screen.getByText('Document RAG & Live ERP Chatbot')).toBeTruthy();
+
+  const input = screen.getByPlaceholderText(/Ask Vishwa/i);
+  fireEvent.change(input, { target: { value: 'What is the workflow?' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  expect(aiApi.askChatbot).toHaveBeenCalledWith('What is the workflow?');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.getByText('Weaving is followed by dyeing and finishing.')).toBeTruthy());
+  expect(screen.getByText('1 source(s)')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear conversation' }));
+  expect(screen.queryByText('Weaving is followed by dyeing and finishing.')).toBeNull();
+  expect(screen.getByText('Start a conversation by asking a question below.')).toBeTruthy();
 });

@@ -10,5 +10,9 @@ export const askAssistantSchema = z
   .object({ question: z.string().trim().min(1, 'Question is required').max(500) })
   .strict();
 
+export const chatbotAskSchema = z
+  .object({ question: z.string().trim().min(1, 'Question is required').max(2000) })
+  .strict();
+
 export const emptyQuerySchema = z.object({}).strict();
 export const emptyParamsSchema = z.object({}).strict();

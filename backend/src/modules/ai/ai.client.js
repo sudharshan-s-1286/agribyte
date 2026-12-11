@@ -76,4 +76,71 @@ export async function requestInventoryRecommendation(payload) {
   return { ok: false, reason: 'network_error' };
 }
 
-export default { requestInventoryRecommendation, resetAiCircuit, aiCircuitState };
+/**
+ * POST /api/v1/chatbot/ask on the FastAPI AI service.
+ * Keeps AI_INTERNAL_KEY server-side and forwards caller Authorization header for live ERP tools.
+ * @param {{ question: string, authorization?: string }} params
+ */
+export async function requestChatbotAsk({ question, authorization }) {
+  const env = getEnv();
+  const base = String(env.AI_SERVICE_URL ?? '').replace(/\/+$/, '');
+  if (!base || !env.AI_INTERNAL_KEY) {
+    return { ok: false, reason: 'not_configured', status: 503, message: 'AI chatbot service is not configured.' };
+  }
+
+  const url = `${base}/api/v1/chatbot/ask`;
+  const timeoutMs = Number(env.AI_CHATBOT_TIMEOUT_MS ?? 15000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Internal-API-Key': env.AI_INTERNAL_KEY,
+  };
+  if (authorization) {
+    headers.Authorization = authorization;
+  }
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ question }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (!response.ok) {
+      let detail = `AI chatbot returned status ${response.status}.`;
+      try {
+        const errBody = await response.json();
+        if (typeof errBody?.detail === 'string' && errBody.detail.trim()) {
+          detail = errBody.detail.trim();
+        }
+      } catch {
+        // Ignore non-JSON upstream error bodies
+      }
+      return {
+        ok: false,
+        reason: 'upstream_error',
+        status: response.status >= 500 ? 502 : response.status,
+        message: scrubSecrets(detail),
+      };
+    }
+
+    const data = await response.json();
+    return { ok: true, data };
+  } catch (err) {
+    clearTimeout(timer);
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    logger.warn(
+      { errName: err instanceof Error ? err.name : typeof err, errMessage: scrubSecrets(err instanceof Error ? err.message : String(err)) },
+      'AI chatbot request failed',
+    );
+    return isTimeout
+      ? { ok: false, reason: 'timeout', status: 504, message: 'AI chatbot timed out. Please try again.' }
+      : { ok: false, reason: 'unavailable', status: 503, message: 'AI chatbot service is currently unavailable.' };
+  }
+}
+
+export default { requestInventoryRecommendation, requestChatbotAsk, resetAiCircuit, aiCircuitState };

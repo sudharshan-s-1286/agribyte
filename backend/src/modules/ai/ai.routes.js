@@ -5,7 +5,13 @@ import { authenticate } from '../../common/middleware/authenticate.js';
 import { authorize } from '../../common/middleware/authorize.js';
 import { validate } from '../../common/middleware/validate.js';
 import * as controller from './ai.controller.js';
-import { askAssistantSchema, emptyParamsSchema, emptyQuerySchema, inventoryRecommendationSchema } from './ai.validator.js';
+import {
+  askAssistantSchema,
+  chatbotAskSchema,
+  emptyParamsSchema,
+  emptyQuerySchema,
+  inventoryRecommendationSchema,
+} from './ai.validator.js';
 
 export function createAiRouter() {
   const router = Router();
@@ -29,6 +35,13 @@ export function createAiRouter() {
     authorize('ai:read'),
     validate({ query: emptyQuerySchema, params: emptyParamsSchema, body: askAssistantSchema }),
     asyncHandler(controller.ask),
+  );
+  router.post(
+    '/chatbot',
+    authenticate,
+    authorize('ai:read'),
+    validate({ query: emptyQuerySchema, params: emptyParamsSchema, body: chatbotAskSchema }),
+    asyncHandler(controller.chatbotAsk),
   );
   return router;
 }

@@ -679,7 +679,24 @@
       "inputLabel": "Ask a question",
       "placeholder": "Ask about shortages, low stock, batch progress, defects, or pending wages…",
       "ask": "Ask",
-      "toolsUsed": "Tools used"
+      "toolsUsed": "Tools used",
+      "tabs": {
+        "insights": "AI Insights",
+        "chatbot": "Vishwa Chatbot"
+      },
+      "chatbot": {
+        "badge": "Document RAG & Live ERP Chatbot",
+        "subtitle": "Ask natural-language questions across uploaded ERP documents and live system data.",
+        "empty": "Start a conversation by asking a question below.",
+        "placeholder": "Ask Vishwa about workflows, policies, orders, inventory, or batches…",
+        "send": "Send",
+        "clear": "Clear conversation",
+        "thinking": "Vishwa is thinking…",
+        "retry": "Retry",
+        "sourcesCount": "{{count}} source(s)",
+        "you": "You",
+        "assistant": "Vishwa"
+      }
     }
   }
 }

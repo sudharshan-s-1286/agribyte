@@ -15,3 +15,10 @@ export async function getTools(req, res) {
 export async function ask(req, res) {
   res.json({ success: true, data: await aiService.askAssistant(req.body.question, req.user.role) });
 }
+
+export async function chatbotAsk(req, res) {
+  const data = await aiService.askVishwaChatbot(req.body.question, {
+    authorization: req.headers.authorization,
+  });
+  res.json({ success: true, data });
+}
