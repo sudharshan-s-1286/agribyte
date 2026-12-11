@@ -21,12 +21,13 @@ import {
 } from '../../config/constants.js';
 import { AppError } from '../../common/errors/AppError.js';
 import { auditService } from '../../common/audit/audit.service.js';
+import * as artisansService from '../artisans/artisans.service.js';
 import { User } from './user.model.js';
 
 void JWT_SECRET_MIN_LENGTH; // enforced in config/env.js
 
 const GENERIC_AUTH_FAILURE = 'Invalid identifier or password';
-const { ACTIVE, INACTIVE } = USER_STATUS;
+const { ACTIVE, INACTIVE, PENDING } = USER_STATUS;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -153,8 +154,11 @@ export async function login(credentials, context = {}) {
   const passwordOk = user ? await verifyPassword(String(password ?? ''), String(user.passwordHash ?? '')) : false;
 
   if (!user || !passwordOk || user.status !== ACTIVE) {
-    // One generic failure; no account enumeration; no inactive detail.
+    // One generic failure; no account enumeration; no inactive/pending detail.
     throw AppError.unauthenticated(GENERIC_AUTH_FAILURE);
+  }
+  if (credentials.role && credentials.role !== user.role) {
+    throw AppError.unauthenticated('Selected role does not match your account role');
   }
 
   const userId = String(user._id);
@@ -179,6 +183,52 @@ export async function login(credentials, context = {}) {
   });
 
   return { token, user: toLoginUser(user) };
+}
+
+/**
+ * Public self-registration (`POST /api/auth/register`). Always creates a
+ * `PENDING` account; never grants active permissions or issues a JWT.
+ */
+export async function register(input, context = {}) {
+  const identifier = String(input.identifier ?? '').trim();
+  const isEmail = identifier.includes('@');
+  const emailVal = isEmail ? identifier.toLowerCase() : undefined;
+  const phoneVal = isEmail ? undefined : identifier;
+
+  const existing = await User.findOne(emailVal ? { email: emailVal } : { phone: phoneVal }).lean();
+  if (existing) {
+    throw new AppError('DUPLICATE', 409, 'An account with this email or phone already exists');
+  }
+
+  const passwordHash = await hashPassword(input.password);
+  const created = await User.create({
+    name: input.name.trim(),
+    email: emailVal,
+    phone: phoneVal,
+    passwordHash,
+    role: input.role,
+    requestedRole: input.role,
+    artisanId: null,
+    status: PENDING,
+    language: 'en',
+    mustChangePassword: false,
+  });
+
+  await auditService.log({
+    actorId: created._id,
+    actorRole: created.role,
+    action: 'USER_REGISTERED',
+    entityType: 'users',
+    entityId: created._id,
+    summary: `Public registration submitted for role ${created.role} (PENDING)`,
+    after: { role: created.role, status: PENDING },
+    requestId: context.requestId ?? null,
+  });
+
+  return {
+    user: toSafeUser(created.toObject()),
+    message: 'Registration submitted and pending ADMIN approval',
+  };
 }
 
 /** @param {string} userId */
@@ -336,10 +386,18 @@ export async function updateUser(id, changes, context = {}) {
   if (actorId && String(actorId) === id && changes.role !== undefined && changes.role !== existingRole) {
     throw AppError.forbidden('You cannot change your own role');
   }
-  if (nextRole === 'ARTISAN' && !user.artisanId) {
-    throw new AppError('VALIDATION_ERROR', 422, 'ARTISAN accounts must have an artisanId', [
-      { field: 'artisanId', message: 'Required for ARTISAN role' },
-    ]);
+  if (nextRole === 'ARTISAN' && nextStatus === ACTIVE && !user.artisanId) {
+    if (user.phone) {
+      const createdArtisan = await artisansService.createArtisan(
+        { name: user.name, phone: user.phone, skills: ['WEAVING'] },
+        { actorId, actorRole, requestId },
+      );
+      user.artisanId = createdArtisan.id;
+    } else {
+      throw new AppError('VALIDATION_ERROR', 422, 'ARTISAN accounts must have an artisanId or phone number', [
+        { field: 'artisanId', message: 'Required for ARTISAN role' },
+      ]);
+    }
   }
 
   // Prevent losing the last active ADMIN (deactivation or role change).

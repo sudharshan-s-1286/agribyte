@@ -18,6 +18,12 @@ export async function login(req, res) {
   res.status(200).json({ success: true, data });
 }
 
+/** POST /api/auth/register */
+export async function register(req, res) {
+  const data = await authService.register(req.body, { requestId: requestId(req) });
+  res.status(201).json({ success: true, data });
+}
+
 /** GET /api/auth/me */
 export async function me(req, res) {
   const data = await authService.getCurrentUser(req.user.id);

@@ -111,10 +111,10 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('agribyte:unauthorized', onUnauthorized);
   }, [clearSession, navigate]);
 
-  /** @param {string} identifier @param {string} password */
+  /** @param {string} identifier @param {string} password @param {string} [role] */
   const login = useCallback(
-    async (identifier, password) => {
-      const data = await authApi.login({ identifier, password });
+    async (identifier, password, role) => {
+      const data = await authApi.login({ identifier, password, ...(role ? { role } : {}) });
       applySession(data.token, data.user);
       return toSessionUser(data.user);
     },

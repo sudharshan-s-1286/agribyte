@@ -5,11 +5,20 @@
 import { apiClient } from './client.js';
 
 /**
- * @param {{identifier: string, password: string}} credentials
+ * @param {{identifier: string, password: string, role?: string}} credentials
  * @returns {Promise<{token: string, user: object}>}
  */
 export async function login(credentials) {
   const res = await apiClient.post('/auth/login', credentials);
+  return res.data.data;
+}
+
+/**
+ * Public registration (`POST /api/auth/register`). Account starts in PENDING status.
+ * @param {{name: string, identifier: string, password: string, confirmPassword: string, role: string}} body
+ */
+export async function register(body) {
+  const res = await apiClient.post('/auth/register', body);
   return res.data.data;
 }
 

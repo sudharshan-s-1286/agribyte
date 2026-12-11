@@ -22,6 +22,7 @@ export const ROLE = Object.freeze(
 export const USER_STATUS = Object.freeze({
   ACTIVE: 'ACTIVE',
   INACTIVE: 'INACTIVE',
+  PENDING: 'PENDING',
 });
 
 export const USER_STATUSES = Object.freeze(Object.values(USER_STATUS));

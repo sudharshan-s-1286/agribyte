@@ -9,6 +9,8 @@ import { AuthProvider } from './auth/AuthProvider.jsx';
 import { ProtectedRoute } from './app/ProtectedRoute.jsx';
 import { AppLayout } from './app/AppLayout.jsx';
 import { LoginPage } from './features/auth/LoginPage.jsx';
+import { SignupPage } from './features/auth/SignupPage.jsx';
+import { UsersPage } from './features/auth/UsersPage.jsx';
 import { UnauthorizedPage } from './features/auth/UnauthorizedPage.jsx';
 import { RoleWelcome } from './features/auth/RoleWelcome.jsx';
 import { CustomersPage } from './features/customers/CustomersPage.jsx';
@@ -77,6 +79,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
       <Route path="/unauthorized" element={<UnauthorizedPage />} />
       <Route
         path="/"
@@ -123,6 +126,7 @@ function AppRoutes() {
         <Route path="dashboard" element={<ProtectedRoute roles={DASHBOARD_ROLES}><DashboardPage /></ProtectedRoute>} />
         <Route path="reports" element={<ProtectedRoute roles={REPORT_ROLES}><ReportsPage /></ProtectedRoute>} />
         <Route path="ai" element={<ProtectedRoute roles={AI_ROLES}><AssistantPage /></ProtectedRoute>} />
+        <Route path="users" element={<ProtectedRoute roles={['ADMIN']}><UsersPage /></ProtectedRoute>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

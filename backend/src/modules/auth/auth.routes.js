@@ -11,6 +11,7 @@ import { createLoginRateLimiter } from '../../common/middleware/rateLimit.js';
 import * as authController from './auth.controller.js';
 import {
   loginSchema,
+  registerSchema,
   updateOwnLanguageSchema,
   changePasswordSchema,
   emptyQuerySchema,
@@ -26,6 +27,12 @@ export function createAuthRouter() {
     loginRateLimiter,
     validate({ query: emptyQuerySchema, params: emptyParamsSchema, body: loginSchema }),
     asyncHandler(authController.login),
+  );
+  router.post(
+    '/register',
+    loginRateLimiter,
+    validate({ query: emptyQuerySchema, params: emptyParamsSchema, body: registerSchema }),
+    asyncHandler(authController.register),
   );
   router.get(
     '/me',

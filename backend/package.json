@@ -11,7 +11,7 @@
     "dev": "node --watch src/server.js",
     "test": "vitest run --pool=forks --poolOptions.forks.singleFork",
     "test:watch": "vitest --pool=forks --poolOptions.forks.singleFork",
-    "seed:users": "node src/seed/seedUsers.js",
+    "seed:admin": "node src/seed/seedAdmin.js",
     "db:indexes": "node src/seed/syncIndexes.js",
     "seed:m2": "node src/seed/seedMasterData.js",
     "seed:m3": "node src/seed/seedOpeningInventory.js"

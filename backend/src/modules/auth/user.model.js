@@ -43,7 +43,8 @@ const userSchema = new Schema(
     /** bcryptjs hash; cost 10. Never plaintext. Never returned. */
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, required: true, enum: ROLES },
-    /** Required when role === 'ARTISAN'. References `artisans`. */
+    requestedRole: { type: String, enum: ROLES, default: null },
+    /** Required when role === 'ARTISAN' and status !== 'PENDING'. References `artisans`. */
     artisanId: { type: Schema.Types.ObjectId, ref: 'Artisan', default: null },
     status: { type: String, enum: USER_STATUSES, default: USER_STATUS.ACTIVE },
     language: { type: String, enum: LANGUAGES, default: 'en' },
@@ -83,7 +84,7 @@ userSchema.pre('validate', function (next) {
     this.invalidate('email', 'Email or phone is required');
     this.invalidate('phone', 'Email or phone is required');
   }
-  if (this.role === 'ARTISAN' && !this.artisanId) {
+  if (this.role === 'ARTISAN' && this.status !== USER_STATUS.PENDING && !this.artisanId) {
     this.invalidate('artisanId', 'ARTISAN accounts must have an artisanId');
   }
   // Avoid persisting empty-string placeholders (would collide under uniqueness).

@@ -48,7 +48,7 @@ export const NAV_BY_ROLE = Object.freeze({
     implemented('wages', 'nav.wages', '/wages'),
     implemented('reports', 'nav.reports', '/reports'),
     implemented('aiInsights', 'nav.aiInsights', '/ai'),
-    upcoming('users', 'nav.users'),
+    implemented('users', 'nav.users', '/users'),
   ],
   MANAGER: [
     home,

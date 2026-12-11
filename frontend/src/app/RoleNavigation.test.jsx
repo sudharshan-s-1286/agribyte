@@ -56,7 +56,7 @@ test('ADMIN gets user management + full manager menu; ARTISAN gets only own item
 });
 
 test('upcoming (not-yet-implemented) items are disabled, not fake links', () => {
-  role = 'ADMIN';
+  role = 'MANAGER';
   renderNav();
   const upcomingNode = screen.getByText(t('nav.users'));
   expect(upcomingNode.closest('a')).toBeNull(); // not a link

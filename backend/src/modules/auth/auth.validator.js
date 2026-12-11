@@ -47,8 +47,33 @@ export const loginSchema = z
       .min(1, 'identifier is required')
       .max(EMAIL_MAX_LENGTH),
     password: z.string({ invalid_type_error: 'password must be a string' }).min(1, 'password is required').max(PASSWORD_MAX_LENGTH),
+    role: role.optional(),
   })
   .strict();
+
+/** POST /api/auth/register. Public signup creates a PENDING account awaiting ADMIN approval. */
+export const registerSchema = z
+  .object({
+    name,
+    identifier: z.string({ invalid_type_error: 'identifier must be a string' }).trim().min(1, 'Email or phone is required').max(EMAIL_MAX_LENGTH),
+    password,
+    confirmPassword: z.string().min(1, 'Confirm password is required').max(PASSWORD_MAX_LENGTH),
+    role,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const id = value.identifier.trim();
+    const isEmail = id.includes('@');
+    if (isEmail) {
+      const parsed = email.safeParse(id);
+      if (!parsed.success) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['identifier'], message: 'Invalid email' });
+    } else if (!PHONE_REGEX.test(id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['identifier'], message: 'Enter a valid email or 10-digit mobile number' });
+    }
+    if (value.password !== value.confirmPassword) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['confirmPassword'], message: 'Passwords do not match' });
+    }
+  });
 
 /** PATCH /api/auth/me */
 export const updateOwnLanguageSchema = z.object({ language }).strict();

@@ -4,9 +4,10 @@
  * server…". Redirects to role home after login. Server remains authority.
  */
 import { useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../auth/useAuth.js';
+import { ROLES } from '../../app/navConfig.js';
 import { Button } from '../../components/Button.jsx';
 import { changeAppLanguage } from '../../i18n/index.js';
 import { apiErrorMessage } from '../../api/client.js';
@@ -19,6 +20,7 @@ export function LoginPage() {
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [selectedRole, setSelectedRole] = useState('ADMIN');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState({}); // local validation
@@ -51,13 +53,15 @@ export function LoginPage() {
     // "Waking the server…" on a slow response (Render cold start).
     const wakingTimer = setTimeout(() => setWaking(true), 4000);
     try {
-      await login(identifier.trim(), password);
+      await login(identifier.trim(), password, selectedRole);
       // navigate happens via isAuthenticated → Navigate; explicit fallback:
       const from = location.state?.from?.pathname ?? '/';
       window.history.replaceState(null, '', from); // no-op safeguard; Navigate handles
     } catch (err) {
       const status = err?.response?.status;
+      const msg = err?.response?.data?.error?.message ?? '';
       if (status === 429) setServerError(t('auth.rateLimited'));
+      else if (msg.toLowerCase().includes('role')) setServerError(t('auth.roleMismatch'));
       else setServerError(t('auth.genericError')); // never reveal which check failed
       // Swallow a safe message hint from API only when it's our own generic auth message.
       void apiErrorMessage(err, t('auth.genericError'));
@@ -157,10 +161,37 @@ export function LoginPage() {
             ) : null}
           </div>
 
+          <div className="flex flex-col gap-1">
+            <label htmlFor="role" className="text-sm font-medium text-slate-800">
+              {t('auth.role')}
+            </label>
+            <select
+              id="role"
+              name="role"
+              value={selectedRole}
+              onChange={(event) => setSelectedRole(event.target.value)}
+              disabled={submitting}
+              className="min-h-tap rounded-lg border border-slate-300 bg-white px-3 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            >
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <Button type="submit" disabled={submitting} className="w-full">
             {submitting ? t('common.loading') : t('common.login')}
           </Button>
         </form>
+
+        <p className="mt-4 text-center text-sm text-slate-600">
+          {t('auth.noAccount')}{' '}
+          <Link to="/signup" className="font-semibold text-brand-700 hover:underline">
+            {t('auth.signupLink')}
+          </Link>
+        </p>
 
         <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-sm">
           <label htmlFor="language" className="text-slate-600">

@@ -1,9 +1,8 @@
-# AgriByte deployment preparation (M8). Three-service free-tier topology:
-#   - agribyte-web (Render Static Site, React + Vite)
+# AgriByte deployment preparation (M8). Topology:
+#   - Frontend: Vercel (React + Vite)
 #   - agribyte-api (Render Free Web Service, Node/Express)
 #   - agribyte-ai  (Render Free Web Service, Python FastAPI, no MongoDB)
 #   - MongoDB Atlas M0 (`erp` database)
-# Nothing is auto-deployed from this file without explicit user action in Render.
 
 services:
   # --------------------------- Node API ------------------------------------
@@ -30,7 +29,11 @@ services:
       - key: JWT_SECRET
         sync: false       # >=32 random bytes
       - key: CORS_ORIGINS
-        sync: false       # exact https://<agribyte-web>.onrender.com (no wildcard, no trailing slash)
+        sync: false       # exact Vercel frontend origin (no wildcard, no trailing slash)
+      - key: ADMIN_EMAIL
+        value: admin@erp.demo
+      - key: ADMIN_PASSWORD
+        sync: false       # secret password for `npm run seed:admin` (never committed)
       - key: AI_SERVICE_URL
         sync: false       # https://<agribyte-ai>.onrender.com
       - key: AI_INTERNAL_KEY
@@ -52,23 +55,8 @@ services:
       - key: INTERNAL_API_KEY
         sync: false       # shared secret matching agribyte-api AI_INTERNAL_KEY
 
-  # --------------------------- Frontend (Render Static Site) -----------------
-  - type: web
-    name: agribyte-web
-    runtime: static
-    rootDir: frontend
-    buildCommand: npm ci && npm run build
-    staticPublishPath: dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      - key: VITE_API_URL
-        sync: false       # https://<agribyte-api>.onrender.com/api (no secrets)
-
 # --------------------------- Atlas & Demo Checklist (manual) ----------------
 # 1. Atlas M0 `erp` DB; restrict 0.0.0.0/0 allowlist to trusted /32 IP when possible.
-# 2. From laptop (with MONGODB_URI + SEED_DEFAULT_PASSWORD): cd backend; npm run db:indexes; npm run seed:users
+# 2. From laptop (with MONGODB_URI + ADMIN_PASSWORD): cd backend; npm run db:indexes; npm run seed:admin
 # 3. Warm up 10 min before demo: node scripts/warmup.mjs <apiUrl> <aiUrl>
-# 4. Verify live deployment: node scripts/smoke.mjs <apiUrl> <webUrl> <aiUrl>
+# 4. Verify live deployment: node scripts/smoke.mjs <apiUrl> <vercelWebUrl> <aiUrl>

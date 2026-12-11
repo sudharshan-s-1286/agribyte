@@ -74,19 +74,21 @@ test('accepts email or phone identifiers; calls auth.login; shows loading while 
   let resolveLogin;
   auth.login.mockReturnValue(new Promise((resolve) => { resolveLogin = resolve; }));
   renderLogin();
+  fireEvent.change(screen.getByLabelText(t('auth.role')), { target: { value: 'MANAGER' } });
   fillAndSubmit('manager@erp.demo', 'password123');
 
-  await waitFor(() => expect(auth.login).toHaveBeenCalledWith('manager@erp.demo', 'password123'));
+  await waitFor(() => expect(auth.login).toHaveBeenCalledWith('manager@erp.demo', 'password123', 'MANAGER'));
   // loading state on submit button + disabled
   expect(screen.getByRole('button', { name: t('common.loading') })).toBeTruthy();
   expect(screen.getByRole('button', { name: t('common.loading') }).disabled).toBe(true);
   resolveLogin({});
   await waitFor(() => expect(screen.getByRole('button', { name: t('common.login') })).toBeTruthy());
 
+  fireEvent.change(screen.getByLabelText(t('auth.role')), { target: { value: 'ARTISAN' } });
   fireEvent.change(screen.getByLabelText(t('auth.identifier')), { target: { value: '9000030001' } });
   fireEvent.change(screen.getByLabelText(t('auth.password')), { target: { value: 'password123' } });
   fireEvent.click(screen.getByRole('button', { name: t('common.login') }));
-  await waitFor(() => expect(auth.login).toHaveBeenCalledWith('9000030001', 'password123'));
+  await waitFor(() => expect(auth.login).toHaveBeenCalledWith('9000030001', 'password123', 'ARTISAN'));
 });
 
 test('generic login error on rejection; no server internals; rate-limit message on 429', async () => {

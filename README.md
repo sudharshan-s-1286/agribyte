@@ -80,28 +80,15 @@ Production start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 
 ---
 
-## 3. Seed demonstration accounts
+## 3. Bootstrap ADMIN account & Registration
 
 ```powershell
 cd backend
-npm run seed:users          # requires SEED_DEFAULT_PASSWORD in backend/.env or environment
+npm run seed:admin          # requires ADMIN_PASSWORD (min 8) and MONGODB_URI in backend/.env or environment
 ```
 
-Requires `MONGODB_URI`, `SEED_DEFAULT_PASSWORD` (min 8). **Passwords are never printed.**
-Idempotent: re-running is safe; no duplicate accounts. Fails with an actionable error if `SEED_DEFAULT_PASSWORD` is missing.
-
-| Login identifier | Role | Notes |
-|---|---|---|
-| `admin@erp.demo` | ADMIN | Cluster administration + user management |
-| `manager@erp.demo` | MANAGER | Business + manufacturing management; reads user list |
-| `store@erp.demo` | STOREKEEPER | Inventory + procurement operations |
-| `supervisor@erp.demo` | SUPERVISOR | Production + artisan workforce |
-| `inspector@erp.demo` | INSPECTOR | Quality inspection |
-| `accounts@erp.demo` | ACCOUNTANT | Wages + payments + reports |
-| `9000030001` | ARTISAN | **ART-001 Meena**; `artisanId` linked; personal work + wages |
-
-Password for all demo accounts: value of `SEED_DEFAULT_PASSWORD`. Log in at `/login`. Login accepts **email or phone**.
-The ARTISAN identifier is phone `9000030001`. Language `en` / `ta`. Token expiry **8 h**. Logout discards the token.
+Only the single initial `ADMIN` account (`ADMIN_EMAIL=admin@erp.demo`) is created by `npm run seed:admin`. No other default demo accounts are seeded.
+Additional users sign up at `/signup` with a requested role; their accounts stay `PENDING` until an authenticated `ADMIN` approves them in `/users`. Login at `/login` validates email/phone, password, and selected role.
 
 Build `syncIndexes` (optional; automatic in development, off in production): `npm run db:indexes`.
 
