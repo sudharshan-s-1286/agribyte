@@ -180,7 +180,7 @@ class Settings(BaseSettings):
         description="HTTP timeout in seconds for read-only Express ERP API calls.",
     )
     express_endpoint_paths: Annotated[dict[str, str], NoDecode] = Field(
-        default_factory=dict,
+        default_factory=lambda: {"customer_orders": "/api/orders"},
         description=(
             "Optional JSON mapping of registered ERP tool names to Express read-only paths "
             "(populated only once agreed with the backend developer)."
