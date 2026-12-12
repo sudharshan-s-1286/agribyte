@@ -2,8 +2,390 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  html { font-size: 16px; }
-  body { @apply bg-slate-50 text-slate-900 antialiased; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  :focus-visible { outline: 2px solid theme('colors.brand.600'); outline-offset: 2px; }
+/* ==========================================================================
+   AgriByte — rose glass studio workspace (v3)
+   Tokens are CSS variables so Settings (accent, frost, motion) apply live.
+   ========================================================================== */
+
+:root {
+  /* Accent — wine default; PreferencesProvider overwrites these (RGB triplets). */
+  --accent-900: 110 21 51;   /* #6E1533  accent-strong */
+  --accent-500: 163 48 90;   /* #A3305A  accent-light (logo tile highlight) */
+  --accent-700: 142 31 69;   /* #8E1F45  accent */
+  --accent-400: 200 110 140;
+  --accent-100: 240 214 222;
+  --accent-50: 248 234 238;
+  --accent: rgb(var(--accent-700));
+  --accent-strong: rgb(var(--accent-900));
+  --accent-light: rgb(var(--accent-500));
+  --accent-soft: rgb(var(--accent-700) / .14);
+  --accent-glow: rgba(200, 110, 140, .45);
+
+  /* Theme surfaces (wine defaults; PreferencesProvider swaps the whole set per accent). */
+  --canvas-1: rgba(150, 96, 92, .58);
+  --canvas-2: rgba(178, 132, 124, .50);
+  --canvas-3: rgba(222, 196, 188, .55);
+  --card-bg: var(--card-bg);
+  --card-bg-rgb: 250 232 228;
+  --card-solid: #f3dcd6;
+  --inset-bg: var(--inset-bg);
+  --inset-bg-rgb: 255 245 243;
+  --inset-hover: var(--inset-hover);
+  --pop-bg: var(--pop-bg);
+  --pop-bg-rgb: 248 232 230;
+  --dock-bg: rgba(140, 72, 82, .62);
+  --dock-bg-rgb: 140 72 82;
+  --dock-open-bg: rgba(140, 72, 82, .86);
+  --shadow-rgb: 50 20 22;
+  --wash-1: rgba(90, 55, 50, .30);
+  --wash-2: rgba(170, 120, 110, .18);
+  --wash-3: rgba(235, 210, 200, .10);
+  --fallback-1: #5e423c;
+  --fallback-2: #9c7469;
+  --fallback-3: #d9bfb5;
+  --scroll-thumb: var(--scroll-thumb);
+  --photo-avif: url('/bg/workspace-wine.avif');
+  --photo-webp: url('/bg/workspace-wine.webp');
+
+  --text-1: #1a1414;
+  --text-1-rgb: 26 20 20;
+  --text-2: #5b4a48;
+  --text-2-rgb: 91 74 72;
+  --text-3: #8a7672;      /* decorative / large text only */
+  --text-3-rgb: 138 118 114;
+  --text-muted: #5b4a48;  /* faint page text floor (AA ≥4.5:1 on glass cards) */
+  --text-muted-rgb: 91 74 72;
+  --ink: var(--text-1);
+  --ink-2: var(--text-2);
+  --ink-muted: var(--text-muted);
+
+  /* Glass frost (0–2). 1 = 100 %. Every blur multiplies by it. */
+  --frost: 1;
+  --blur-canvas: calc(36px * var(--frost));
+  --blur-card: calc(24px * var(--frost));
+  --blur-dock: calc(24px * var(--frost));
+  --blur-pop: calc(30px * var(--frost));
+
+  --dock-w: 76px;
+  --shell-gap: 18px;
+  --canvas-left: calc(var(--shell-gap) + var(--dock-w) + 2px);
+  --canvas-radius: 40px;
+
+  color-scheme: light;
 }
+
+@media (max-width: 767px) {
+  :root { --shell-gap: 8px; --canvas-left: 8px; --canvas-radius: 28px; }
+}
+
+@layer base {
+  html { font-size: 16px; overflow: hidden; height: 100%; }
+  body {
+    @apply antialiased;
+    height: 100%; overflow: hidden;
+    color: var(--text-1);
+    background: var(--fallback-1);
+    font-family: theme('fontFamily.sans');
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  .tnum, .display-num, table td { font-feature-settings: 'tnum'; font-variant-numeric: tabular-nums; }
+  html[lang='ta'] body { line-height: 1.55; }
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent-700));
+    outline-offset: 2px;
+    border-radius: 12px;
+  }
+  ::selection { background: rgb(var(--accent-400) / .45); }
+}
+
+/* --------------------------------------------------------------------------
+   Background stack: fallback gradient → warm interior photo → warm wash.
+   -------------------------------------------------------------------------- */
+.ab-backdrop {
+  position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background: linear-gradient(135deg, var(--fallback-1) 0%, var(--fallback-2) 45%, var(--fallback-3) 100%);
+  transition: background .6s ease;
+}
+.ab-backdrop__photo {
+  position: absolute; inset: -8px;
+  background-image: var(--photo-webp);
+  background-size: cover; background-position: center;
+  filter: blur(2px);
+}
+@supports (background-image: image-set(url('/x.avif') type('image/avif'))) {
+  .ab-backdrop__photo { background-image: image-set(var(--photo-avif) type('image/avif'), var(--photo-webp) type('image/webp')); }
+}
+.ab-backdrop::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(135deg, var(--wash-1) 0%, var(--wash-2) 50%, var(--wash-3) 100%);
+}
+
+/* --------------------------------------------------------------------------
+   Canvas — the single rose-taupe glass workspace. Blur lives on a sibling
+   layer so fixed-position dialogs inside pages are not trapped by it.
+   -------------------------------------------------------------------------- */
+.ab-canvas {
+  position: fixed; z-index: 1;
+  top: var(--shell-gap); right: var(--shell-gap); bottom: var(--shell-gap); left: var(--canvas-left);
+  border-radius: var(--canvas-radius); display: flex; overflow: hidden;
+  transition: left .42s cubic-bezier(.22, 1, .36, 1);
+}
+.ab-canvas__glass {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(120deg, var(--canvas-1) 0%, var(--canvas-2) 40%, var(--canvas-3) 100%);
+  transition: background .6s ease;
+  border: 1px solid rgba(255, 255, 255, .35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 30px 80px rgb(var(--shadow-rgb) / .25);
+  backdrop-filter: blur(var(--blur-canvas)) saturate(120%);
+  -webkit-backdrop-filter: blur(var(--blur-canvas)) saturate(120%);
+}
+
+/* Dock / expanded sidebar surface (fixed, outside the canvas). */
+.glass-dock {
+  background: var(--dock-bg);
+  border: 1px solid rgba(255, 255, 255, .30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 20px 50px rgb(var(--shadow-rgb) / .22);
+  backdrop-filter: blur(var(--blur-dock)) saturate(120%);
+  -webkit-backdrop-filter: blur(var(--blur-dock)) saturate(120%);
+}
+
+/* --------------------------------------------------------------------------
+   Glass primitives. Cards do not add their own backdrop-filter (the canvas
+   already blurs) — keeps ≤ 4 blur layers in view; opacity raised for AA.
+   -------------------------------------------------------------------------- */
+@layer components {
+  .glass-card {
+    position: relative;
+    border-radius: 30px;
+    background: var(--card-bg);
+    border: 1px solid rgba(255, 255, 255, .55);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 10px 30px rgb(var(--shadow-rgb) / .10);
+  }
+  .glass-inset {
+    border-radius: 18px;
+    background: var(--inset-bg);
+    border: 1px solid rgba(255, 255, 255, .7);
+  }
+  .glass-pop {
+    border-radius: 28px;
+    background: var(--pop-bg);
+    border: 1px solid rgba(255, 255, 255, .6);
+    box-shadow: 0 24px 60px rgb(var(--shadow-rgb) / .25);
+    backdrop-filter: blur(var(--blur-pop)) saturate(1.2);
+    -webkit-backdrop-filter: blur(var(--blur-pop)) saturate(1.2);
+  }
+  .accent-card {
+    position: relative; overflow: hidden; color: #fff;
+    border-radius: 30px;
+    background:
+      radial-gradient(ellipse at 85% 0%, var(--accent-glow), transparent 55%),
+      linear-gradient(135deg, rgb(var(--accent-700)) 0%, rgb(var(--accent-900)) 100%);
+    border: 1px solid rgba(255, 255, 255, .25);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 24px 50px -24px rgb(var(--accent-900) / .7);
+  }
+  .accent-glass { @apply accent-card; }
+
+  /* Sidebar & palette group labels — the only uppercase text in the app. */
+  .group-label { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
+  /* Card eyebrow — sentence case. */
+  .section-label { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--text-2); }
+  .page-title { font-size: clamp(2.25rem, 1.1rem + 3.4vw, 4rem); line-height: 1.02; font-weight: 700; letter-spacing: -0.035em; color: var(--text-1); }
+  /* Sits directly on the mid-tone canvas: --text-2 measures 2.8:1 there, so subtitles use --text-1. */
+  .page-subtitle { margin-top: 8px; font-size: 17px; line-height: 1.45; color: var(--text-1); }
+  .card-title { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -0.01em; color: var(--text-1); }
+  .card-subtitle { font-size: 15px; color: var(--text-2); }
+  .display-num { letter-spacing: -0.035em; font-weight: 700; line-height: 1; }
+  .serif-em { font-family: theme('fontFamily.serif'); font-style: italic; font-weight: 400; letter-spacing: -0.01em; }
+
+  /* Buttons */
+  .btn-pill { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 52px; padding: 0 24px; border-radius: 999px; font-size: 15px; font-weight: 600; white-space: nowrap; transition: transform .15s ease, background-color .15s ease, box-shadow .15s ease, opacity .15s; }
+  .btn-pill:disabled { opacity: .55; cursor: not-allowed; }
+  .btn-pill:not(:disabled):active { transform: scale(.98); }
+  .btn-black { background: #161212; color: #fff; box-shadow: 0 8px 20px -10px rgba(22, 18, 18, .6); }
+  .btn-black:not(:disabled):hover { background: #2c2424; }
+  .btn-glass { background: var(--inset-bg); color: var(--text-1); border: 1px solid rgba(255, 255, 255, .7); }
+  .btn-glass:not(:disabled):hover { background: var(--inset-hover); }
+  .btn-danger { background: #b4283f; color: #fff; }
+  .btn-danger:not(:disabled):hover { background: #9a2035; }
+  .btn-white { background: #fff; color: #1a1414; }
+  .btn-white:not(:disabled):hover { background: rgba(255, 255, 255, .9); }
+  .btn-outline-white { color: #fff; border: 1px solid rgba(255, 255, 255, .7); background: rgba(255, 255, 255, .06); }
+  .btn-outline-white:not(:disabled):hover { background: rgba(255, 255, 255, .16); }
+  .btn-sm { min-height: 40px; padding: 0 16px; font-size: 14px; }
+
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 999px; background: rgba(255, 255, 255, .75); color: var(--text-1); box-shadow: 0 6px 14px -10px rgb(var(--shadow-rgb) / .4); transition: background-color .15s, transform .15s; }
+  .icon-btn:hover { background: #fff; }
+
+  .chip { display: inline-flex; align-items: center; gap: .3rem; border-radius: 999px; padding: .2rem .65rem; font-size: .75rem; font-weight: 600; line-height: 1.25rem; white-space: nowrap; }
+  .chip-up { background: rgba(46, 160, 90, .16); color: #1e7f45; }
+  .chip-down { background: rgba(226, 58, 80, .14); color: #c8283f; }
+  .accent-card .chip-up, .accent-card .chip-down { background: #fff; }
+  .key-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; height: 1.5rem; padding: 0 .4rem; border-radius: 8px; font-size: .7rem; font-weight: 600; color: var(--text-1); background: #fff; border: 1px solid rgb(var(--text-1-rgb) / .12); font-family: ui-sans-serif, system-ui, sans-serif; }
+
+  .glass-input { width: 100%; min-height: 56px; border-radius: 18px; padding: 0 18px; font-size: 16px; color: var(--text-1); background: var(--inset-bg); border: 1px solid rgba(255, 255, 255, .7); transition: border-color .15s, box-shadow .15s, background-color .15s; }
+  .glass-input::placeholder { color: var(--text-muted); }
+  .glass-input:focus { outline: none; background: var(--inset-hover); box-shadow: 0 0 0 2px rgb(var(--accent-700)); }
+  .field-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--text-1); }
+
+  /* Assistant orb: dark glass sphere, colour blobs swirling and breathing inside. */
+  .ai-orb {
+    position: relative; display: inline-block; flex-shrink: 0; overflow: hidden; isolation: isolate;
+    border-radius: 999px;
+    background: radial-gradient(circle at 50% 55%, #1d1645 0%, #0c0922 65%, #05040f 100%);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .55) inset, 0 2px 10px rgba(120, 90, 255, .45), 0 0 16px rgba(255, 90, 180, .25);
+    animation: ab-orb-breathe 4.2s ease-in-out infinite;
+  }
+  .ai-orb__blob {
+    position: absolute; inset: -12%; border-radius: 999px;
+    mix-blend-mode: screen; filter: blur(var(--orb-blur, 2px));
+  }
+  .ai-orb__blob--1 { background: radial-gradient(ellipse 34% 26% at 34% 36%, #ff3d9a 0%, rgba(255, 61, 154, .85) 45%, transparent 100%); animation: ab-orb-spin 5.5s linear infinite; }
+  .ai-orb__blob--2 { background: radial-gradient(ellipse 30% 36% at 66% 42%, #1fd1ff 0%, rgba(31, 209, 255, .8) 45%, transparent 100%); animation: ab-orb-spin 7s linear infinite reverse; }
+  .ai-orb__blob--3 { background: radial-gradient(ellipse 38% 28% at 50% 70%, #7c4dff 0%, rgba(124, 77, 255, .85) 45%, transparent 100%); animation: ab-orb-spin 9s linear infinite; }
+  .ai-orb__gloss {
+    position: absolute; inset: 0; border-radius: 999px; pointer-events: none;
+    background:
+      radial-gradient(ellipse 36% 20% at 40% 17%, rgba(255, 255, 255, .75) 0%, rgba(255, 255, 255, .12) 70%, transparent 100%),
+      radial-gradient(circle at 50% 50%, transparent 62%, rgba(255, 255, 255, .18) 74%, transparent 82%);
+  }
+  @keyframes ab-orb-spin { to { transform: rotate(360deg); } }
+  @keyframes ab-orb-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+
+  /* Typing caret for TypingHint. */
+  .ab-caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; border-radius: 1px; background: currentColor; flex-shrink: 0; animation: ab-caret-blink 1s steps(1, end) infinite; }
+  @keyframes ab-caret-blink { 50% { opacity: 0; } }
+
+  .hatch-accent { background-image: repeating-linear-gradient(135deg, rgb(var(--accent-700)) 0 5px, rgb(var(--accent-400)) 5px 9px); }
+
+  .scroll-soft { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+  .scroll-soft::-webkit-scrollbar { width: 6px; height: 6px; }
+  .scroll-soft::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 99px; }
+  .scroll-soft::-webkit-scrollbar-track { background: transparent; }
+}
+
+/* Slider: 6px track, accent fill, 32px white knob. */
+.ab-range { -webkit-appearance: none; appearance: none; width: 100%; height: 34px; background: transparent; }
+.ab-range::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: linear-gradient(90deg, rgb(var(--accent-700)) var(--fill, 50%), rgba(255, 255, 255, .5) var(--fill, 50%)); }
+.ab-range::-moz-range-track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, .5); }
+.ab-range::-moz-range-progress { height: 6px; border-radius: 99px; background: rgb(var(--accent-700)); }
+.ab-range::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; margin-top: -13px; border-radius: 99px; background: #fff; box-shadow: 0 3px 10px rgb(var(--shadow-rgb) / .25); cursor: grab; }
+.ab-range::-moz-range-thumb { width: 32px; height: 32px; border: 0; border-radius: 99px; background: #fff; box-shadow: 0 3px 10px rgb(var(--shadow-rgb) / .25); cursor: grab; }
+
+/* Login transition: dark loom with faint warp threads; a zari hem trails the cloth as it lifts. */
+.ab-loom {
+  background: repeating-linear-gradient(90deg, rgba(248, 232, 230, .045) 0 1px, transparent 1px 14px), #1C1412;
+}
+.ab-loom__hem {
+  position: absolute; top: 100%; left: 0; right: 0; height: 34px;
+  background:
+    linear-gradient(#F2A93B 0 0) top / 100% 5px no-repeat,
+    linear-gradient(#C9821F 0 0) 0 8px / 100% 2px no-repeat,
+    conic-gradient(from -35deg at 50% 100%, #F2A93B 70deg, transparent 0) 0 100% / 28px 20px repeat-x,
+    linear-gradient(rgb(var(--accent-700)) 0 0);
+}
+
+/* Splash loading line */
+@keyframes ab-load { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+.ab-load-line { animation: ab-load 1.4s cubic-bezier(.4, 0, .2, 1) infinite; }
+@keyframes ab-pulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
+.ab-skeleton { background: rgb(var(--inset-bg-rgb) / .55); animation: ab-pulse 1.6s ease-in-out infinite; }
+@keyframes ab-live { 0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, .5); } 100% { box-shadow: 0 0 0 7px rgba(229, 72, 77, 0); } }
+.ab-live-dot { animation: ab-live 1.6s ease-out infinite; }
+
+/* No blur support (or user frost 0) → raise opacity so text keeps AA contrast. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ab-canvas__glass { background: linear-gradient(120deg, var(--fallback-2) 0%, var(--fallback-3) 100%); }
+  .glass-dock { background: rgb(var(--dock-bg-rgb)); }
+  .glass-pop { background: rgb(var(--pop-bg-rgb) / .98); }
+}
+
+/* Reduced motion — OS setting or in-app toggle (html[data-reduce-motion]). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}
+html[data-reduce-motion='true'] *, html[data-reduce-motion='true'] *::before, html[data-reduce-motion='true'] *::after {
+  animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important;
+}
+
+/* ==========================================================================
+   Theme bridge — re-skins existing module pages (inline Tailwind markup) as
+   rose glass without touching their data, validation or permission logic.
+   Scoped to the workspace content area (and auth screens) only.
+   ========================================================================== */
+/* Layout: no centred gutter — pages start at the canvas padding and fill it. */
+.ab-page > section.mx-auto { margin-left: 0; margin-right: 0; }
+.ab-page > section.mx-auto:is(.max-w-7xl, .max-w-6xl, [class*='max-w-[1']) { max-width: none; }
+
+/* Panels */
+:is(.ab-content, .ab-auth) :is(.rounded-xl, .rounded-2xl, .rounded-lg).border.bg-white {
+  background: var(--card-bg);
+  border-color: rgba(255, 255, 255, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 10px 30px rgb(var(--shadow-rgb) / .10);
+}
+:is(.ab-content, .ab-auth) :is(.rounded-xl, .rounded-2xl).border.bg-white { border-radius: 30px; }
+:is(.ab-content, .ab-auth) :is(.rounded-xl, .rounded-2xl).border.bg-white.p-4 { padding: 1.25rem 1.5rem; }
+:is(.ab-content, .ab-auth) .border-dashed.bg-white { background: rgb(var(--card-bg-rgb) / .45); border-color: rgb(var(--text-2-rgb) / .25); border-radius: 30px; }
+:is(.ab-content, .ab-auth) .bg-white:not(.border):not(button):not([class*='rounded-full']) { background-color: rgb(var(--inset-bg-rgb) / .7); }
+:is(.ab-content, .ab-auth) .bg-slate-50 { background-color: rgb(var(--inset-bg-rgb) / .5); }
+:is(.ab-content, .ab-auth) .bg-slate-100 { background-color: var(--inset-bg); }
+:is(.ab-content, .ab-auth) .hover\:bg-slate-50:hover, :is(.ab-content, .ab-auth) .hover\:bg-slate-100:hover { background-color: var(--inset-hover); }
+:is(.ab-content, .ab-auth) .shadow-sm { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 10px 30px rgb(var(--shadow-rgb) / .10); }
+:is(.ab-content, .ab-auth) .border-slate-200, :is(.ab-content, .ab-auth) .border-slate-300 { border-color: rgba(255, 255, 255, .6); }
+:is(.ab-content, .ab-auth) .border-slate-100, :is(.ab-content, .ab-auth) .divide-slate-100 > * + *, :is(.ab-content, .ab-auth) .divide-slate-200 > * + * { border-color: rgba(255, 255, 255, .45); }
+:is(.ab-content, .ab-auth) .text-slate-900, :is(.ab-content, .ab-auth) .text-slate-800 { color: var(--text-1); }
+:is(.ab-content, .ab-auth) .text-slate-700, :is(.ab-content, .ab-auth) .text-slate-600, :is(.ab-content, .ab-auth) .text-slate-500 { color: var(--text-2); }
+:is(.ab-content, .ab-auth) .text-slate-400 { color: var(--text-muted); }
+:is(.ab-content, .ab-auth) .hover\:border-brand-400:hover { border-color: rgb(var(--accent-400)); }
+
+/* Typography: sentence-case labels (uppercase is reserved for sidebar/palette groups). */
+:is(.ab-content, .ab-auth) :is(p, span, dt, label, th, h3, h4).uppercase { text-transform: none; letter-spacing: normal; }
+:is(.ab-content, .ab-auth) :is(p, span, dt, label).uppercase.text-xs { font-size: 13px; font-weight: 600; }
+:is(.ab-content, .ab-auth) label.text-sm.font-medium { font-size: 14px; font-weight: 600; color: var(--text-1); }
+
+/* Form controls → glass inset, 56px, 18px radius, accent focus ring. */
+:is(.ab-content, .ab-auth) :is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not(.glass-input), select).border {
+  min-height: 56px; border-radius: 18px; padding-left: 18px; padding-right: 18px; font-size: 16px;
+  background-color: var(--inset-bg);
+  border-color: rgba(255, 255, 255, .7);
+}
+:is(.ab-content, .ab-auth) textarea.border { border-radius: 18px; padding: 14px 18px; font-size: 16px; background-color: var(--inset-bg); border-color: rgba(255, 255, 255, .7); }
+:is(.ab-content, .ab-auth) :is(input, select, textarea).border:focus { outline: none; background-color: rgb(var(--inset-bg-rgb) / .88); box-shadow: 0 0 0 2px rgb(var(--accent-700)); }
+:is(.ab-content, .ab-auth) :is(input, select, textarea).border-red-400 { border-color: rgba(200, 40, 63, .7); }
+:is(.ab-content, .ab-auth) :is(input, textarea)::placeholder { color: var(--text-muted); }
+:is(.ab-content, .ab-auth) input[type='checkbox'], :is(.ab-content, .ab-auth) input[type='radio'] { accent-color: rgb(var(--accent-700)); }
+
+/* Tables */
+:is(.ab-content, .ab-auth) table thead { color: var(--text-2); }
+:is(.ab-content, .ab-auth) table thead th { font-size: 13px; letter-spacing: 0; font-weight: 600; text-transform: none; }
+:is(.ab-content, .ab-auth) table tbody tr { transition: background-color .15s; }
+:is(.ab-content, .ab-auth) table tbody tr:hover { background-color: rgb(var(--inset-bg-rgb) / .55); }
+:is(.ab-content, .ab-auth) table :is(td, th) { border-color: rgba(255, 255, 255, .45); }
+
+/* Alerts & status surfaces — translucent tints, darker same-hue text. */
+:is(.ab-content, .ab-auth) .bg-red-50 { background-color: rgba(255, 228, 230, .78); }
+:is(.ab-content, .ab-auth) .bg-amber-50 { background-color: rgba(254, 240, 210, .78); }
+:is(.ab-content, .ab-auth) .bg-green-50, :is(.ab-content, .ab-auth) .bg-emerald-50 { background-color: rgba(222, 247, 232, .78); }
+:is(.ab-content, .ab-auth) .border-red-200 { border-color: rgba(200, 40, 63, .22); }
+:is(.ab-content, .ab-auth) .border-amber-200 { border-color: rgba(180, 105, 14, .24); }
+:is(.ab-content, .ab-auth) .border-green-200 { border-color: rgba(30, 127, 69, .22); }
+:is(.ab-content, .ab-auth) :is(.rounded-lg, .rounded-xl).border.bg-red-50, :is(.ab-content, .ab-auth) :is(.rounded-lg, .rounded-xl).border.bg-amber-50, :is(.ab-content, .ab-auth) :is(.rounded-lg, .rounded-xl).border.bg-green-50 { border-radius: 18px; }
+
+/* Legacy modal overlays → dimmed, blurred canvas. */
+:is(.ab-content, .ab-auth) .fixed.inset-0.bg-black\/30, :is(.ab-content, .ab-auth) .fixed.inset-0 > .bg-black\/30 { background: rgb(var(--shadow-rgb) / .25); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+/* Auth screens (Login / Sign up): one glass canvas over the photo, form card
+   at popover strength so 15–16 px text keeps AA over any photo. */
+.ab-auth { position: relative; z-index: 1; }
+.ab-auth .ab-auth-card.glass-card { background: var(--pop-bg); border-color: rgba(255, 255, 255, .6); border-radius: 32px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 24px 60px rgb(var(--shadow-rgb) / .18); }
+@media (max-width: 639px) { .ab-auth .ab-auth-card.glass-card { border-radius: 24px; } }
+
+/* Expanded sidebar / mobile sheet carry 16px white labels: opacity raised from
+   .48 so white text keeps ≥ 4.5:1 over the bright photo (§13). */
+.glass-dock.is-open { background: var(--dock-open-bg); }
+
+/* Tamil script runs wider and taller than Latin: scale the auth headline down. */
+html[lang='ta'] .ab-hero-title { font-size: 42px; line-height: 1.22; letter-spacing: -0.01em; }
+html[lang='ta'] .ab-hero-title--compact { font-size: 24px; }
+html[lang='ta'] .ab-ring-label { font-size: 12px; }
+@media (min-width: 640px) { html[lang='ta'] .ab-hero-title--compact { font-size: 28px; } }
+html[lang='ta'] .ab-auth h1 { font-size: 28px; line-height: 1.25; }

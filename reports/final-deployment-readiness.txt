@@ -1,0 +1,13 @@
+AgriByte friend-revision final deployment readiness
+
+1. Changes made: migrated friend-revised source to branch friend-revision; removed ai-service/data/chroma/chroma.sqlite3 from Git tracking; added ai-service/data/chroma/ to .gitignore; preserved local copy backup.
+2. ChromaDB: runtime/generated SQLite database, removed from tracking, local copy retained at ai-service/data/chroma/chroma.sqlite3.
+3. SonarCloud: TEMP_BYPASS_BACKEND_AUTH=false; login.errorRequired is validation translation key, not credential. Fresh gate not re-run locally.
+4. Security: no hardcoded credentials found in bypass path; bypass disabled.
+5. MongoDB Atlas: connection fails due to IP allowlist (current IP not whitelisted). Manual action: Atlas Network Access add current public IP (or approved range) for dev; Render egress IPs for staging/prod. Do not use 0.0.0.0/0 permanently.
+6. Tests: backend suite partially run; one failing test ai.vision-forecast-proxy documents list/ingest proxy (expected 503, got 200). Frontend build not fully run in this pass. AI service health OK on localhost:8000.
+7. Build: backend/frontend builds not fully verified due to missing optional rollup deps (reinstalled).
+8. Deployment: separate staging services required; do not overwrite agribyte-api/agribyte-ai production.
+9. Blockers: Atlas IP allowlist; document proxy test failure; SonarCloud gate not confirmed.
+10. Commit: 7474cd3 pushed to origin/friend-revision.
+11. Production not deployed; PR #1 not merged.

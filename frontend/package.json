@@ -10,13 +10,19 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/noto-sans-tamil": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
     "@tanstack/react-query": "^5.90.0",
     "axios": "^1.12.0",
+    "framer-motion": "^15.0.2",
     "i18next": "^25.5.0",
+    "lucide-react": "^1.90.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-i18next": "^16.2.0",
-    "react-router-dom": "^7.9.4"
+    "react-router-dom": "^7.9.4",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",

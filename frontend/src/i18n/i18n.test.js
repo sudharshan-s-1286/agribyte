@@ -45,7 +45,8 @@ test('every literal t(...) key referenced in source exists in English', () => {
     const re = /\bt\(\s*'([a-zA-Z0-9_.]+)'/g;
     while ((m = re.exec(src))) used.add(m[1]);
   }
-  const missing = [...used].filter((k) => !(k in enFlat));
+  // A key called with { count } resolves to its i18next plural forms (key_one / key_other).
+  const missing = [...used].filter((k) => !(k in enFlat) && !(`${k}_one` in enFlat && `${k}_other` in enFlat));
   expect(missing, `missing i18n keys: ${missing.join(', ')}`).toEqual([]);
 });
 

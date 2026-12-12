@@ -1,44 +1,57 @@
 /**
  * App. Router + TanStack Query + Auth + i18n wired in `main.jsx`. Role-aware
  * protected shell. Only implemented routes; upcoming modules are disabled in
- * navigation, not faked. No business dashboard.
+ * navigation, not faked. Pages are lazy-loaded inside the glass canvas.
  */
+import { lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './auth/AuthProvider.jsx';
 import { ProtectedRoute } from './app/ProtectedRoute.jsx';
 import { AppLayout } from './app/AppLayout.jsx';
+import { Backdrop } from './app/Backdrop.jsx';
+import { LoginTransition } from './app/LoginTransition.jsx';
+import { PreferencesProvider } from './theme/PreferencesProvider.jsx';
 import { LoginPage } from './features/auth/LoginPage.jsx';
 import { SignupPage } from './features/auth/SignupPage.jsx';
-import { UsersPage } from './features/auth/UsersPage.jsx';
 import { UnauthorizedPage } from './features/auth/UnauthorizedPage.jsx';
-import { RoleWelcome } from './features/auth/RoleWelcome.jsx';
-import { CustomersPage } from './features/customers/CustomersPage.jsx';
-import { CustomerDetailPage } from './features/customers/CustomerDetailPage.jsx';
-import { ProductsPage } from './features/products/ProductsPage.jsx';
-import { SuppliersPage } from './features/suppliers/SuppliersPage.jsx';
-import { MaterialsPage } from './features/inventory/MaterialsPage.jsx';
-import { OrdersPage } from './features/orders/OrdersPage.jsx';
-import { OrderCreatePage } from './features/orders/OrderCreatePage.jsx';
-import { OrderDetailPage } from './features/orders/OrderDetailPage.jsx';
+import {
+  ACTIVITY_ROLES, AI_ROLES, ARTISAN_CREATE_ROLES, ARTISAN_ROLES, ATTENDANCE_ROLES, BATCH_CREATE_ROLES, BATCH_ROLES,
+  CUSTOMER_ROLES, DASHBOARD_ROLES, INVENTORY_ROLES, MY_WORK_ROLES, ORDER_CREATE_ROLES, ORDER_ROLES, PROCUREMENT_CREATE_ROLES,
+  PROCUREMENT_ROLES, PRODUCT_ROLES, QUALITY_ROLES, REPORT_ROLES, SUPPLIER_ROLES, WAGES_ROLES,
+} from './app/access.js';
+
+// Lazy-loaded pages (default exports). Auth pages stay eager for first paint.
+const UsersPage = lazy(() => import('./features/auth/UsersPage.jsx'));
+const CustomersPage = lazy(() => import('./features/customers/CustomersPage.jsx'));
+const CustomerDetailPage = lazy(() => import('./features/customers/CustomerDetailPage.jsx'));
+const ProductsPage = lazy(() => import('./features/products/ProductsPage.jsx'));
+const SuppliersPage = lazy(() => import('./features/suppliers/SuppliersPage.jsx'));
+const MaterialsPage = lazy(() => import('./features/inventory/MaterialsPage.jsx'));
+const OrdersPage = lazy(() => import('./features/orders/OrdersPage.jsx'));
+const OrderCreatePage = lazy(() => import('./features/orders/OrderCreatePage.jsx'));
+const OrderDetailPage = lazy(() => import('./features/orders/OrderDetailPage.jsx'));
 // M4
-import { PurchaseOrdersPage } from './features/procurement/PurchaseOrdersPage.jsx';
-import { PurchaseOrderDetailPage } from './features/procurement/PurchaseOrderDetailPage.jsx';
-import { InventoryOverviewPage } from './features/inventory/InventoryOverviewPage.jsx';
+const PurchaseOrdersPage = lazy(() => import('./features/procurement/PurchaseOrdersPage.jsx'));
+const PurchaseOrderDetailPage = lazy(() => import('./features/procurement/PurchaseOrderDetailPage.jsx'));
+const InventoryOverviewPage = lazy(() => import('./features/inventory/InventoryOverviewPage.jsx'));
 // M5
-import { BatchesPage } from './features/production/BatchesPage.jsx';
-import { BatchDetailPage } from './features/production/BatchDetailPage.jsx';
-import { ArtisansPage } from './features/artisans/ArtisansPage.jsx';
-import { AttendancePage } from './features/workforce/AttendancePage.jsx';
-import { MyWorkPage } from './features/mywork/MyWorkPage.jsx';
+const BatchesPage = lazy(() => import('./features/production/BatchesPage.jsx'));
+const BatchDetailPage = lazy(() => import('./features/production/BatchDetailPage.jsx'));
+const ArtisansPage = lazy(() => import('./features/artisans/ArtisansPage.jsx'));
+const AttendancePage = lazy(() => import('./features/workforce/AttendancePage.jsx'));
+const MyWorkPage = lazy(() => import('./features/mywork/MyWorkPage.jsx'));
 // M6
-import { QualityPage } from './features/quality/QualityPage.jsx';
-import { WagesPage } from './features/wages/WagesPage.jsx';
-import { MyWagesPage } from './features/mywork/MyWagesPage.jsx';
+const QualityPage = lazy(() => import('./features/quality/QualityPage.jsx'));
+const WagesPage = lazy(() => import('./features/wages/WagesPage.jsx'));
+const MyWagesPage = lazy(() => import('./features/mywork/MyWagesPage.jsx'));
 // M7
-import { DashboardPage } from './features/dashboard/DashboardPage.jsx';
-import { ReportsPage } from './features/reports/ReportsPage.jsx';
-import { AssistantPage } from './features/ai/AssistantPage.jsx';
+const DashboardPage = lazy(() => import('./features/dashboard/DashboardPage.jsx'));
+const ReportsPage = lazy(() => import('./features/reports/ReportsPage.jsx'));
+const AssistantPage = lazy(() => import('./features/ai/AssistantPage.jsx'));
+// Glass workspace
+const ActivityPage = lazy(() => import('./features/activity/ActivityPage.jsx'));
+const SettingsPage = lazy(() => import('./features/settings/SettingsPage.jsx'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -55,26 +68,6 @@ const queryClient = new QueryClient({
   },
 });
 
-const CUSTOMER_ROLES = ['ADMIN', 'MANAGER', 'SUPERVISOR', 'ACCOUNTANT'];
-const PRODUCT_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT'];
-const SUPPLIER_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'ACCOUNTANT'];
-const INVENTORY_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'ACCOUNTANT'];
-const ORDER_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT'];
-const ORDER_CREATE_ROLES = ['ADMIN', 'MANAGER'];
-const PROCUREMENT_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'ACCOUNTANT'];
-const PROCUREMENT_CREATE_ROLES = ['ADMIN', 'MANAGER'];
-const BATCH_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT', 'ARTISAN'];
-const BATCH_CREATE_ROLES = ['ADMIN', 'MANAGER', 'SUPERVISOR'];
-const ARTISAN_ROLES = ['ADMIN', 'MANAGER', 'SUPERVISOR', 'ACCOUNTANT'];
-const ARTISAN_CREATE_ROLES = ['ADMIN', 'MANAGER'];
-const ATTENDANCE_ROLES = ['SUPERVISOR'];
-const MY_WORK_ROLES = ['ARTISAN'];
-const QUALITY_ROLES = ['ADMIN', 'MANAGER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT'];
-const WAGES_ROLES = ['ADMIN', 'MANAGER', 'SUPERVISOR', 'ACCOUNTANT'];
-const DASHBOARD_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT', 'ARTISAN'];
-const REPORT_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT'];
-const AI_ROLES = ['ADMIN', 'MANAGER', 'STOREKEEPER', 'SUPERVISOR', 'INSPECTOR', 'ACCOUNTANT'];
-
 function AppRoutes() {
   return (
     <Routes>
@@ -89,7 +82,9 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<RoleWelcome />} />
+        {/* No launcher page: / and /home land on the Dashboard (route guards unchanged). */}
+        <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route path="home" element={<Navigate to="/dashboard" replace />} />
 
         <Route path="customers" element={<ProtectedRoute roles={CUSTOMER_ROLES}><CustomersPage /></ProtectedRoute>} />
         <Route path="customers/:id" element={<ProtectedRoute roles={CUSTOMER_ROLES}><CustomerDetailPage /></ProtectedRoute>} />
@@ -127,8 +122,12 @@ function AppRoutes() {
         <Route path="reports" element={<ProtectedRoute roles={REPORT_ROLES}><ReportsPage /></ProtectedRoute>} />
         <Route path="ai" element={<ProtectedRoute roles={AI_ROLES}><AssistantPage /></ProtectedRoute>} />
         <Route path="users" element={<ProtectedRoute roles={['ADMIN']}><UsersPage /></ProtectedRoute>} />
+
+        {/* Glass workspace: audit activity feed + client-side preferences */}
+        <Route path="activity" element={<ProtectedRoute roles={ACTIVITY_ROLES}><ActivityPage /></ProtectedRoute>} />
+        <Route path="settings" element={<SettingsPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
 }
@@ -136,11 +135,17 @@ function AppRoutes() {
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AuthProvider>
-          <AppRoutes />
-        </AuthProvider>
-      </BrowserRouter>
+      <PreferencesProvider>
+        <Backdrop />
+        <div className="relative z-[1]">
+          <BrowserRouter>
+            <AuthProvider>
+              <AppRoutes />
+              <LoginTransition />
+            </AuthProvider>
+          </BrowserRouter>
+        </div>
+      </PreferencesProvider>
     </QueryClientProvider>
   );
 }

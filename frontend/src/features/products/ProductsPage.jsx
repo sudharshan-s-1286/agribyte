@@ -5,6 +5,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 import { createProduct, getActiveBom, listProducts, updateBom, calculateBom } from '../../api/products.js';
 import { listMaterials } from '../../api/materials.js';
 import { apiErrorMessage } from '../../api/client.js';
@@ -87,7 +88,8 @@ function BomEditor({ product, materials }) {
 
 export function ProductsPage() {
   const { t } = useTranslation(); const { role } = useAuth(); const queryClient = useQueryClient();
-  const [q, setQ] = useState(''); const [creating, setCreating] = useState(false); const [selectedProductId, setSelectedProductId] = useState('');
+  const [q, setQ] = useState(''); const [searchParams] = useSearchParams(); const [creating, setCreating] = useState(() => searchParams.get('new') === '1'); // ?new=1 from Add record
+  const [selectedProductId, setSelectedProductId] = useState('');
   const canManage = ['ADMIN', 'MANAGER'].includes(role);
   const productsQuery = useQuery({ queryKey: ['products', { q }], queryFn: () => listProducts({ q: q || undefined, limit: 50, sort: 'name' }) });
   const materialsQuery = useQuery({ queryKey: ['materials', 'for-bom'], queryFn: () => listMaterials({ limit: 100, status: 'ACTIVE', sort: 'name' }) });

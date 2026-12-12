@@ -1,0 +1,14 @@
+{
+  "name": "AgriByte",
+  "short_name": "AgriByte",
+  "description": "Rural manufacturing ERP",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#5E423C",
+  "theme_color": "#5E423C",
+  "icons": [
+    { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/favicon-32.png", "type": "image/png", "sizes": "32x32" },
+    { "src": "/apple-touch-icon.png", "type": "image/png", "sizes": "180x180" }
+  ]
+}

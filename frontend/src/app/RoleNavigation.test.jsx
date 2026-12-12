@@ -60,10 +60,15 @@ test('upcoming (not-yet-implemented) items are disabled, not fake links', () => 
   renderNav();
   const upcomingNode = screen.getByText(t('nav.users'));
   expect(upcomingNode.closest('a')).toBeNull(); // not a link
-  expect(upcomingNode.parentElement?.getAttribute('aria-disabled')).toBe('true');
+  const row = upcomingNode.parentElement;
+  expect(row?.getAttribute('aria-disabled')).toBe('true');
+  expect(row?.className).toContain('opacity-60'); // readable, never fainter
+  expect(row?.textContent).toContain(t('nav.soon')); // never colour-only
+  expect(row?.getAttribute('title')).toBe(t('nav.soonTooltip'));
 });
 
-test('nav maps cover all roles; unknown roles get home only', () => {
-  expect(navForRole('NOPE')).toEqual([{ key: 'home', labelKey: 'nav.home', to: '/', implemented: true }]);
+test('nav maps cover all roles; unknown roles get nothing; no Home item', () => {
+  expect(navForRole('NOPE')).toEqual([]);
+  for (const r of ROLES) expect(navForRole(r).map((i) => i.key)).not.toContain('home');
   expect(Object.keys(NAV_BY_ROLE).sort()).toEqual([...ROLES].sort());
 });

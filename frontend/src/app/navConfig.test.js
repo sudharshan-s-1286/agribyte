@@ -7,7 +7,8 @@ test('seven roles; per-role navigation; only implemented routes linked; no fake 
   for (const role of ROLES) {
     const items = NAV_BY_ROLE[role];
     expect(items.length).toBeGreaterThan(0);
-    expect(items.find((i) => i.key === 'home')?.implemented).toBe(true);
+    expect(items[0]).toMatchObject({ key: 'dashboard', to: '/dashboard', implemented: true }); // every role lands on Dashboard
+    expect(items.some((i) => i.key === 'home')).toBe(false); // no Home launcher
     for (const item of items) {
       if (item.implemented) expect(item.to).toBeTruthy();
       else expect(item.implemented).toBe(false);
@@ -17,7 +18,7 @@ test('seven roles; per-role navigation; only implemented routes linked; no fake 
   expect(navForRole('ADMIN').some((i) => i.key === 'users')).toBe(true);
   expect(navForRole('STOREKEEPER').some((i) => i.key === 'inventory')).toBe(true);
   expect(navForRole('ARTISAN').some((i) => i.key === 'myWages')).toBe(true);
-  expect(navForRole(null)).toEqual([{ key: 'home', labelKey: 'nav.home', to: '/', implemented: true }]);
+  expect(navForRole(null)).toEqual([]);
 });
 
 test('role welcome titles match required workspaces', () => {

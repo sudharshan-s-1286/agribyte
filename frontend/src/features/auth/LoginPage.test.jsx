@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 /**
- * LoginPage: email/phone + password, show/hide, validation feedback, generic
- * login error, loading state, rate-limit message, responsive + language shell.
- * `useAuth` is mocked; server remains authority.
+ * LoginPage: email/phone + password, show/hide, glass role listbox, validation
+ * feedback, translated auth/network errors, loading state that ignores repeat
+ * clicks, rate-limit message, language switch. `useAuth` is mocked; the server
+ * remains the authority and the role value sent is the unchanged role code.
  */
 import { beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import i18n from 'i18next';
 import '../../i18n/index.js';
-import { LoginPage } from './LoginPage.jsx';
+import { TEMP_BYPASS_BACKEND_AUTH } from '../../api/auth.js';
+import { LoginPage, landingPath, loginErrorKey } from './LoginPage.jsx';
 
 let auth;
 vi.mock('../../auth/useAuth.js', () => ({
@@ -38,66 +40,110 @@ beforeEach(() => {
 });
 
 function fillAndSubmit(identifier, password) {
-  fireEvent.change(screen.getByLabelText(t('auth.identifier')), { target: { value: identifier } });
-  fireEvent.change(screen.getByLabelText(t('auth.password')), { target: { value: password } });
-  fireEvent.click(screen.getByRole('button', { name: t('common.login') }));
+  fireEvent.change(screen.getByLabelText(t('login.identifier')), { target: { value: identifier } });
+  fireEvent.change(screen.getByLabelText(t('login.password')), { target: { value: password } });
+  fireEvent.click(screen.getByRole('button', { name: t('login.submit') }));
 }
 
-test('renders identifier + password, show/hide toggle, language toggle; responsive classes', () => {
-  const { container } = renderLogin();
-  expect(screen.getByLabelText(t('auth.identifier'))).toBeTruthy();
-  const passwordInput = screen.getByLabelText(t('auth.password'));
+/** Pick a role through the custom listbox (mouse path). */
+function chooseRole(code) {
+  fireEvent.click(screen.getByLabelText(t('login.role')));
+  fireEvent.click(screen.getByRole('option', { name: t(`roles.${code}`) }));
+}
+
+test('renders identifier + password, show/hide toggle, role listbox and language switch', () => {
+  renderLogin();
+  const id = screen.getByLabelText(t('login.identifier'));
+  expect(id.getAttribute('autocomplete')).toBe('username');
+  expect(id.getAttribute('inputmode')).toBe('email');
+  const passwordInput = screen.getByLabelText(t('login.password'));
   expect(passwordInput.type).toBe('password');
-  const showButton = screen.getByRole('button', { name: t('auth.showPassword') });
-  fireEvent.click(showButton);
+  fireEvent.click(screen.getByRole('button', { name: t('login.showPassword') }));
   expect(passwordInput.type).toBe('text');
-  expect(screen.getByRole('button', { name: t('auth.hidePassword') })).toBeTruthy();
-  expect(container.querySelector('.w-full.max-w-md')).toBeTruthy();
-  expect(screen.getByLabelText(t('app.language'))).toBeTruthy(); // language toggle
+  expect(screen.getByRole('button', { name: t('login.hidePassword') })).toBeTruthy();
+  expect(screen.getByRole('radiogroup', { name: t('app.language') })).toBeTruthy();
+  // Role shows the translated name, never the raw code.
+  expect(screen.getByLabelText(t('login.role')).textContent).toContain(t('roles.ADMIN'));
+  expect(screen.queryByText(/forgot/i)).toBeNull(); // no reset endpoint → no link
+});
+
+test('role listbox keyboard: ArrowDown opens, arrows move, Enter selects, Esc closes', () => {
+  renderLogin();
+  const trigger = screen.getByLabelText(t('login.role'));
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  const list = screen.getByRole('listbox');
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(list, { key: 'ArrowDown' });
+  fireEvent.keyDown(list, { key: 'Enter' });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(trigger.textContent).toContain(t('roles.MANAGER'));
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(trigger.textContent).toContain(t('roles.MANAGER'));
 });
 
 test('client validation feedback: required fields + invalid identifier; no server call', async () => {
   renderLogin();
-  fireEvent.click(screen.getByRole('button', { name: t('common.login') }));
-  await waitFor(() => expect(screen.getByText(t('auth.requiredIdentifier'))).toBeTruthy());
-  expect(screen.getByText(t('auth.requiredPassword'))).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: t('login.submit') }));
+  await waitFor(() => expect(screen.getAllByText(t('login.errorRequired')).length).toBe(2));
   expect(auth.login).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText(t('auth.identifier')), { target: { value: 'not-an-identifier' } });
-  fireEvent.change(screen.getByLabelText(t('auth.password')), { target: { value: 'x' } });
-  fireEvent.click(screen.getByRole('button', { name: t('common.login') }));
-  await waitFor(() => expect(screen.getByText(t('auth.invalidIdentifier'))).toBeTruthy());
-  expect(auth.login).not.toHaveBeenCalled();
+  if (!TEMP_BYPASS_BACKEND_AUTH) {
+    fireEvent.change(screen.getByLabelText(t('login.identifier')), { target: { value: 'not-an-identifier' } });
+    fireEvent.change(screen.getByLabelText(t('login.password')), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: t('login.submit') }));
+    await waitFor(() => expect(screen.getByText(t('auth.invalidIdentifier'))).toBeTruthy());
+    expect(auth.login).not.toHaveBeenCalled();
+  }
 });
 
-test('accepts email or phone identifiers; calls auth.login; shows loading while submitting', async () => {
+test('accepts email or phone identifiers; sends the role code; spinner ignores repeat clicks', async () => {
   let resolveLogin;
   auth.login.mockReturnValue(new Promise((resolve) => { resolveLogin = resolve; }));
   renderLogin();
-  fireEvent.change(screen.getByLabelText(t('auth.role')), { target: { value: 'MANAGER' } });
+  chooseRole('MANAGER');
   fillAndSubmit('manager@erp.demo', 'password123');
 
   await waitFor(() => expect(auth.login).toHaveBeenCalledWith('manager@erp.demo', 'password123', 'MANAGER'));
-  // loading state on submit button + disabled
-  expect(screen.getByRole('button', { name: t('common.loading') })).toBeTruthy();
-  expect(screen.getByRole('button', { name: t('common.loading') }).disabled).toBe(true);
+  const busy = screen.getByRole('button', { name: t('login.submitting') });
+  expect(busy.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(busy);
+  fireEvent.click(busy);
+  expect(auth.login).toHaveBeenCalledTimes(1); // repeat clicks ignored
   resolveLogin({});
-  await waitFor(() => expect(screen.getByRole('button', { name: t('common.login') })).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: t('login.submit') })).toBeTruthy());
 
-  fireEvent.change(screen.getByLabelText(t('auth.role')), { target: { value: 'ARTISAN' } });
-  fireEvent.change(screen.getByLabelText(t('auth.identifier')), { target: { value: '9000030001' } });
-  fireEvent.change(screen.getByLabelText(t('auth.password')), { target: { value: 'password123' } });
-  fireEvent.click(screen.getByRole('button', { name: t('common.login') }));
+  chooseRole('ARTISAN');
+  fillAndSubmit('9000030001', 'password123');
   await waitFor(() => expect(auth.login).toHaveBeenCalledWith('9000030001', 'password123', 'ARTISAN'));
 });
 
-test('generic login error on rejection; no server internals; rate-limit message on 429', async () => {
+test('translated errors: 401 → invalid details, 429 → rate limit, no response → network; never server text', async () => {
   auth.login.mockRejectedValueOnce({ response: { status: 401, data: { error: { message: 'Invalid identifier or password' } } } });
   renderLogin();
   fillAndSubmit('manager@erp.demo', 'wrong-password');
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(t('auth.genericError')));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(t('login.errorInvalid')));
+  expect(screen.queryByText(/Invalid identifier or password/)).toBeNull();
 
   auth.login.mockRejectedValueOnce({ response: { status: 429 } });
   fillAndSubmit('manager@erp.demo', 'wrong-password');
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(t('auth.rateLimited')));
+
+  auth.login.mockRejectedValueOnce(new Error('Network Error'));
+  fillAndSubmit('manager@erp.demo', 'password123');
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(t('login.errorNetwork')));
+});
+
+test('loginErrorKey maps role mismatch and 5xx', () => {
+  expect(loginErrorKey({ response: { status: 403, data: { error: { message: 'Role mismatch' } } } })).toBe('auth.roleMismatch');
+  expect(loginErrorKey({ response: { status: 503 } })).toBe('login.errorNetwork');
+  expect(loginErrorKey({ response: { status: 401 } })).toBe('login.errorInvalid');
+});
+
+test('after login, the root and the removed Home page land on the dashboard; deep links are kept', () => {
+  expect(landingPath(undefined)).toBe('/dashboard');
+  expect(landingPath('/')).toBe('/dashboard');
+  expect(landingPath('/home')).toBe('/dashboard');
+  expect(landingPath('/orders/42')).toBe('/orders/42');
 });

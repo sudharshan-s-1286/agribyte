@@ -195,15 +195,18 @@ export async function listBatches(query = {}, options = {}) {
   const filter = {};
   if (query.status) filter.status = query.status;
   if (query.orderId) filter.orderId = query.orderId;
+  const { page, limit, skip } = pagination(query);
   if (options.artisanId) {
     const batchIds = await WorkAssignment.find({ artisanId: options.artisanId }).distinct('batchId');
-    filter._id = { $in: batchIds };
+    if (batchIds.length === 0) return { items: [], meta: pageMeta(0, page, limit) };
+    // `sanitizeFilter` wraps field-level operators (`_id: { $in }`) in `$eq` (→ CastError → 422)
+    // and rejects top-level `$expr`, so match plain `_id` equalities; `$and` keeps the `q` `$or`.
+    filter.$and = [{ $or: batchIds.map((id) => ({ _id: id })) }];
   }
   if (query.q) {
     const regex = new RegExp(escapeRegex(query.q), 'i');
     filter.$or = [{ batchNo: regex }, { orderNo: regex }, { sku: regex }, { productName: regex }];
   }
-  const { page, limit, skip } = pagination(query);
   const sort = safeSort(query.sort, SORT_FIELDS, '-createdAt');
   const [docs, total] = await Promise.all([
     ProductionBatch.find(filter).sort(sort).skip(skip).limit(limit).lean(),
@@ -528,7 +531,9 @@ export async function listAssignmentsForArtisan(artisanId, query = {}) {
 
 /** Batches awaiting initial inspection or reinspection (`PENDING_QC`, `REWORK`). */
 export async function listQualityQueue(query = {}) {
-  const filter = { status: query.status ? query.status : { $in: ['PENDING_QC', 'REWORK'] } };
+  // `sanitizeFilter` wraps field-level operators like `{ status: { $in } }` in
+  // `$eq` (→ CastError → 422), so use a top-level `$or` of plain equalities.
+  const filter = query.status ? { status: query.status } : { $or: [{ status: 'PENDING_QC' }, { status: 'REWORK' }] };
   const { page, limit, skip } = pagination(query);
   const [docs, total] = await Promise.all([
     ProductionBatch.find(filter).sort({ updatedAt: 1 }).skip(skip).limit(limit).lean(),
