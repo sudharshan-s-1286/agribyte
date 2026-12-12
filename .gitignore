@@ -43,3 +43,6 @@ Thumbs.db
 tmp/
 temp/
 *.tmp
+
+# ChromaDB runtime data
+ai-service/data/chroma/
