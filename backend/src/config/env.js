@@ -86,6 +86,7 @@ function formatZodIssues(error) {
 
 /** Load backend/.env if present (does not override existing env vars). */
 export function loadDotEnv() {
+  if (process.env.NODE_ENV === 'test') return;
   if (typeof process.loadEnvFile !== 'function') return;
   const here = path.dirname(fileURLToPath(import.meta.url));
   const backendRoot = path.resolve(here, '../..');
