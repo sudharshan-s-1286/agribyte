@@ -22,7 +22,7 @@ export function MyWagesPage() {
   if (!isArtisan) {
     return (
       <section className="mx-auto max-w-7xl">
-        <PageHeader title={t('m6.myWages.title')} subtitle={t('m5.myWork.artisanOnly')} actions={<Link to="/"><Button variant="secondary">{t('m3.back')}</Button></Link>} />
+        <PageHeader title={t('m6.myWages.title')} subtitle={t('m5.myWork.artisanOnly')} actions={<Link to="/dashboard"><Button variant="secondary">{t('m3.back')}</Button></Link>} />
       </section>
     );
   }

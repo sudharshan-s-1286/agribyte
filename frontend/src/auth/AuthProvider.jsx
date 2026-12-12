@@ -12,6 +12,9 @@ import { changeAppLanguage } from '../i18n/index.js';
 
 export const AuthContext = createContext(null);
 
+/** Time for the login transition to cover the form before the page switches under it. */
+const WELCOME_COVER_MS = 300;
+
 function readStoredUser() {
   try {
     const raw = localStorage.getItem(USER_KEY);
@@ -54,6 +57,9 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => getStoredToken());
   const [user, setUser] = useState(() => readStoredUser());
   const [loading, setLoading] = useState(Boolean(getStoredToken()));
+  // Set only by a fresh login (never by rehydration); drives LoginTransition.
+  const [welcome, setWelcome] = useState(null);
+  const endWelcome = useCallback(() => setWelcome(null), []);
   const navigate = useNavigate();
 
   const clearSession = useCallback(() => {
@@ -61,6 +67,7 @@ export function AuthProvider({ children }) {
     setStoredToken(null);
     setToken(null);
     setUser(null);
+    setWelcome(null);
     writeStoredUser(null);
   }, []);
 
@@ -115,6 +122,8 @@ export function AuthProvider({ children }) {
   const login = useCallback(
     async (identifier, password, role) => {
       const data = await authApi.login({ identifier, password, ...(role ? { role } : {}) });
+      setWelcome({ name: data.user?.name ?? '' });
+      await new Promise((resolve) => { setTimeout(resolve, WELCOME_COVER_MS); });
       applySession(data.token, data.user);
       return toSessionUser(data.user);
     },
@@ -144,13 +153,15 @@ export function AuthProvider({ children }) {
       artisanId: user?.artisanId ?? null,
       isAuthenticated: Boolean(token && user),
       loading,
+      welcome,
+      endWelcome,
       login,
       logout,
       refresh,
       updateLanguage,
       clearSession,
     }),
-    [token, user, loading, login, logout, refresh, updateLanguage, clearSession],
+    [token, user, loading, welcome, endWelcome, login, logout, refresh, updateLanguage, clearSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

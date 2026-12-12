@@ -61,7 +61,7 @@ export function createApp() {
       },
       credentials: false,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key', 'X-Filename'],
       exposedHeaders: ['X-Request-Id'],
       maxAge: 600,
     }),

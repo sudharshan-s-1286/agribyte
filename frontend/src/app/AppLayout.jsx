@@ -1,113 +1,105 @@
 /**
- * `AppLayout`. Responsive shell: sidebar on desktop, top bar + mobile menu,
- * role navigation, header (language toggle, logout), outlet. Mobile-first,
- * tap targets ≥ 44 px, readable type. No business dashboard.
+ * `AppLayout`. The single floating glass canvas: rose-glass sidebar (dock /
+ * open, fixed beside the canvas) on md+, bottom dock on mobile, scrolling content area, command
+ * palette (Ctrl/⌘ K), notifications, "[" sidebar shortcut, intro replay.
+ * Role navigation and route guards are unchanged (server remains authority).
  */
-import { useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../auth/useAuth.js';
-import { RoleNavigation } from './RoleNavigation.jsx';
-import { ROLE_WELCOME } from './navConfig.js';
-import { changeAppLanguage } from '../i18n/index.js';
-
-function LanguageToggle() {
-  const { t, i18n } = useTranslation();
-  const { updateLanguage } = useAuth();
-  const current = i18n.language?.startsWith('ta') ? 'ta' : 'en';
-
-  /** @param {'en'|'ta'} language */
-  async function setLanguage(language) {
-    try {
-      await updateLanguage(language); // persists per user + local
-    } catch {
-      // offline / server error: still toggle locally for usability
-      await changeAppLanguage(language);
-    }
-  }
-
-  return (
-    <label className="flex items-center gap-2 text-sm text-slate-600">
-      <span className="sr-only sm:not-sr-only">{t('app.language')}</span>
-      <select
-        className="min-h-tap rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
-        value={current}
-        onChange={(event) => setLanguage(/** @type {'en'|'ta'} */ (event.target.value))}
-        aria-label={t('app.language')}
-      >
-        <option value="en">{t('common.english')}</option>
-        <option value="ta">{t('common.tamil')}</option>
-      </select>
-    </label>
-  );
-}
+import { getDashboardSummary } from '../api/dashboard.js';
+import { usePreferences } from '../theme/PreferencesProvider.jsx';
+import { isTypingTarget, useBreakpoint } from '../lib/hooks.js';
+import { SIDEBAR_WIDTH, Sidebar } from './Sidebar.jsx';
+import { MobileDock } from './MobileDock.jsx';
+import { CommandPalette } from './CommandPalette.jsx';
+import { CustomizeSidebar } from './CustomizeSidebar.jsx';
+import { WeavingScreen } from './LoginTransition.jsx';
+import { ShellContext, pushRecent } from './ShellContext.js';
+import { useNotifications } from './useNotifications.js';
+import { isNavActive, navForRole } from './navConfig.js';
+import { LoadingState } from '../components/States.jsx';
 
 export function AppLayout() {
   const { t } = useTranslation();
-  const { user, logout, role } = useAuth();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const workspace = (role && ROLE_WELCOME[role]?.workspace) ?? 'Workspace';
+  const { role, user } = useAuth();
+  const location = useLocation();
+  const { isMobile, isDesktop } = useBreakpoint();
+  const { sidebar, toggleSidebar, introNonce, motionReduced } = usePreferences();
+  const sidebarWidth = isDesktop && sidebar === 'open' ? SIDEBAR_WIDTH.open : SIDEBAR_WIDTH.dock;
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  const notifications = useNotifications();
+
+  // Badge counts from the real, role-filtered dashboard summary (cached 30 s).
+  const summary = useQuery({ queryKey: ['dashboard', 'summary'], queryFn: getDashboardSummary, enabled: Boolean(role), staleTime: 30_000 });
+  const badges = useMemo(() => {
+    const out = {};
+    if (typeof summary.data?.lowStockCount === 'number' && summary.data.lowStockCount > 0) out.inventory = summary.data.lowStockCount;
+    return out;
+  }, [summary.data]);
+
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+
+  // Global shortcuts: Ctrl/⌘ K → palette; "[" → sidebar Open/Dock.
+  useEffect(() => {
+    const onKey = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((o) => !o);
+        return;
+      }
+      if (event.key === '[' && !event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target) && isDesktop) {
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleSidebar, isDesktop]);
+
+  // Track recently visited nav destinations for the palette's RECENT section.
+  useEffect(() => {
+    const item = navForRole(role).find((i) => i.implemented && isNavActive(i, location));
+    if (item) pushRecent(item.key);
+  }, [location, role]);
+
+  // Replay intro from Settings. Only a new press counts, so a layout remount
+  // (log out, log in) does not replay an old one.
+  const seenIntro = useRef(introNonce);
+  const endReplay = useCallback(() => setReplaying(false), []);
+  useEffect(() => {
+    if (introNonce === seenIntro.current) return;
+    seenIntro.current = introNonce;
+    if (!motionReduced) setReplaying(true);
+  }, [introNonce, motionReduced]);
+
+  const shell = useMemo(() => ({ openPalette, notifications }), [openPalette, notifications]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Header */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="min-h-tap min-w-tap rounded-lg border border-slate-300 px-3 py-1 text-sm md:hidden"
-            onClick={() => setMenuOpen((open) => !open)}
-            aria-label={menuOpen ? t('layout.closeMenu') : t('layout.menu')}
-            aria-expanded={menuOpen}
-          >
-            ☰
-          </button>
-          <div>
-            <p className="text-base font-semibold leading-tight">{t('app.name')}</p>
-            <p className="text-xs text-slate-500 leading-tight">{workspace}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <LanguageToggle />
-          <span className="hidden max-w-[12rem] truncate text-sm text-slate-600 sm:inline" title={user?.name}>
-            {user?.name}
-          </span>
-          <button
-            type="button"
-            onClick={logout}
-            className="min-h-tap rounded-lg border border-slate-300 px-3 py-1 text-sm font-medium hover:bg-slate-100"
-          >
-            {t('common.logout')}
-          </button>
-        </div>
-      </header>
-
-      <div className="mx-auto flex max-w-7xl">
-        {/* Desktop sidebar */}
-        <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white p-3 md:block">
-          <RoleNavigation />
-        </aside>
-
-        {/* Mobile menu */}
-        {menuOpen ? (
-          <div className="fixed inset-0 z-20 md:hidden" role="dialog" aria-modal="true">
-            <button
-              type="button"
-              className="absolute inset-0 bg-black/30"
-              aria-label={t('layout.closeMenu')}
-              onClick={() => setMenuOpen(false)}
-            />
-            <aside className="absolute left-0 top-0 h-full w-72 overflow-y-auto bg-white p-3 shadow-lg">
-              <RoleNavigation onNavigate={() => setMenuOpen(false)} />
-            </aside>
-          </div>
-        ) : null}
-
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6">
-          <Outlet />
+    <ShellContext.Provider value={shell}>
+      <a href="#main" className="sr-only z-[200] rounded-full bg-ink px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+        {t('shell.skipToContent')}
+      </a>
+      {isMobile ? null : <Sidebar canExpand={isDesktop} badges={badges} />}
+      <div className="ab-canvas" style={isMobile ? undefined : { '--canvas-left': `calc(var(--shell-gap) + ${sidebarWidth}px + 2px)` }}>
+        <div className="ab-canvas__glass" aria-hidden="true" />
+        <main id="main" tabIndex={-1} className="ab-content scroll-soft relative z-[1] min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 pb-28 pt-8 outline-none md:px-10 md:pb-12 md:pt-12">
+          <motion.div key={location.pathname} className="ab-page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}>
+            <Suspense fallback={<LoadingState />}>
+              <Outlet />
+            </Suspense>
+          </motion.div>
         </main>
+        {isMobile ? <MobileDock badges={badges} /> : null}
       </div>
-    </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <CustomizeSidebar />
+      <AnimatePresence>{replaying ? <WeavingScreen key="replay" name={user?.name} onDone={endReplay} /> : null}</AnimatePresence>
+    </ShellContext.Provider>
   );
 }
 

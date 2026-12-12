@@ -14,7 +14,13 @@ import * as qualityService from '../quality/quality.service.js';
 import * as wagesService from '../wages/wages.service.js';
 import * as dashboardService from '../dashboard/dashboard.service.js';
 import * as reportsService from '../reports/reports.service.js';
-import { requestChatbotAsk, requestInventoryRecommendation } from './ai.client.js';
+import {
+  requestAiService,
+  requestChatbotAsk,
+  requestDocumentIngest,
+  requestInventoryRecommendation,
+  requestQualityInspect,
+} from './ai.client.js';
 
 const NUMERIC_FIELDS = ['requiredQty', 'available', 'shortage', 'projectedAfter', 'recommendedQty'];
 const EPSILON = 1e-6;
@@ -339,4 +345,101 @@ export async function askVishwaChatbot(question, { authorization } = {}) {
   return result.data;
 }
 
-export default { getInventoryRecommendation, listToolsForRole, askAssistant, askVishwaChatbot };
+function throwUpstream(result, label) {
+  const code = result.reason === 'timeout'
+    ? 'AI_TIMEOUT'
+    : (result.reason === 'not_configured' || result.reason === 'unavailable')
+      ? 'AI_UNAVAILABLE'
+      : 'AI_UPSTREAM_ERROR';
+  throw new AppError(code, result.status ?? 502, result.message ?? `${label} request failed.`);
+}
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.bmp', '.webp']);
+const DOCUMENT_EXTENSIONS = new Set(['.pdf', '.docx', '.txt', '.md']);
+
+/**
+ * Validate an uploaded file forwarded to the AI service: non-empty, within the
+ * 10 MB AI-service limit, basename-only filename with an allowed extension.
+ * @param {Buffer} bytes
+ * @param {string} filename
+ * @param {Set<string>} allowedExtensions
+ * @returns {{bytes: Buffer, filename: string}}
+ */
+function validateUpload(bytes, filename, allowedExtensions) {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+    throw AppError.badRequest('Uploaded file is empty.');
+  }
+  if (bytes.length > MAX_UPLOAD_BYTES) {
+    throw AppError.badRequest('Uploaded file exceeds the 10 MB size limit.');
+  }
+  // Clients percent-encode the name (headers must be Latin-1); decode, tolerating raw names.
+  let name = String(filename ?? '');
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // Not valid percent-encoding: keep the raw header value; extension checks below still apply.
+  }
+  const base = name.split(/[\\/]/).pop()?.trim() ?? '';
+  const ext = base.slice(base.lastIndexOf('.')).toLowerCase();
+  if (!base || base === '.' || base === '..' || base.length > 255 || !allowedExtensions.has(ext)) {
+    throw AppError.badRequest(`Unsupported file type. Allowed: ${[...allowedExtensions].join(', ')}.`);
+  }
+  return { bytes, filename: base };
+}
+
+export async function getQualityModelStatus() {
+  const result = await requestAiService({ method: 'GET', path: '/api/v1/quality/model-status' });
+  if (!result.ok) throwUpstream(result, 'Fabric model status');
+  return result.data;
+}
+
+export async function inspectFabricImage({ bytes, filename, contentType, confidence }) {
+  const file = validateUpload(bytes, filename, IMAGE_EXTENSIONS);
+  const result = await requestQualityInspect({ ...file, contentType, confidence });
+  if (!result.ok) throwUpstream(result, 'Fabric inspection');
+  return result.data;
+}
+
+export async function getForecastStatus() {
+  const result = await requestAiService({ method: 'GET', path: '/api/v1/forecast/status' });
+  if (!result.ok) throwUpstream(result, 'Forecast status');
+  return result.data;
+}
+
+export async function forecastDemand(payload, { authorization } = {}) {
+  const result = await requestAiService({
+    method: 'POST',
+    path: '/api/v1/forecast/demand',
+    jsonBody: payload,
+    authorization,
+  });
+  if (!result.ok) throwUpstream(result, 'Demand forecast');
+  return result.data;
+}
+
+export async function listDocuments() {
+  const result = await requestAiService({ method: 'GET', path: '/api/v1/documents' });
+  if (!result.ok) throwUpstream(result, 'Document list');
+  return result.data;
+}
+
+export async function ingestDocument({ bytes, filename, contentType }) {
+  const file = validateUpload(bytes, filename, DOCUMENT_EXTENSIONS);
+  const result = await requestDocumentIngest({ ...file, contentType });
+  if (!result.ok) throwUpstream(result, 'Document ingestion');
+  return result.data;
+}
+
+export default {
+  getInventoryRecommendation,
+  listToolsForRole,
+  askAssistant,
+  askVishwaChatbot,
+  getQualityModelStatus,
+  inspectFabricImage,
+  getForecastStatus,
+  forecastDemand,
+  listDocuments,
+  ingestDocument,
+};

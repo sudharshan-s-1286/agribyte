@@ -26,7 +26,8 @@ test('SignupPage validates fields, submits requested role, and shows pending app
   renderSignup();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New User' } });
   fireEvent.change(screen.getByLabelText('Email or phone'), { target: { value: 'new@erp.demo' } });
-  fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'MANAGER' } });
+  fireEvent.click(screen.getByLabelText('Role'));
+  fireEvent.click(screen.getByRole('option', { name: 'Manager' }));
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
   fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'Password123!' } });
   fireEvent.click(screen.getByRole('button', { name: 'Request account' }));

@@ -44,7 +44,7 @@ test('AssistantPage renders Rule-based badge, suggested chips, and live tool ans
   expect(screen.getByText(/get_material_shortages/)).toBeTruthy();
 });
 
-test('Vishwa Chatbot tab sends message, handles error/retry, and clears conversation', async () => {
+test('Agri Chatbot tab sends message, handles error/retry, and clears conversation', async () => {
   aiApi.askChatbot
     .mockRejectedValueOnce(new Error('AI service unavailable'))
     .mockResolvedValueOnce({
@@ -55,10 +55,10 @@ test('Vishwa Chatbot tab sends message, handles error/retry, and clears conversa
     });
 
   renderPage();
-  fireEvent.click(screen.getByRole('tab', { name: 'Vishwa Chatbot' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Agri Chatbot' }));
   expect(screen.getByText('Document RAG & Live ERP Chatbot')).toBeTruthy();
 
-  const input = screen.getByPlaceholderText(/Ask Vishwa/i);
+  const input = screen.getByPlaceholderText('Ask about crops, prices or your records');
   fireEvent.change(input, { target: { value: 'What is the workflow?' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
@@ -71,5 +71,7 @@ test('Vishwa Chatbot tab sends message, handles error/retry, and clears conversa
 
   fireEvent.click(screen.getByRole('button', { name: 'Clear conversation' }));
   expect(screen.queryByText('Weaving is followed by dyeing and finishing.')).toBeNull();
-  expect(screen.getByText('Start a conversation by asking a question below.')).toBeTruthy();
+  expect(screen.getByText("Hi, I'm Agri Chatbot. Ask me about crops, prices or your farm records.")).toBeTruthy();
+  expect(document.title).toBe('Agri Chatbot · AgriByte');
+  expect(document.body.textContent).not.toMatch(/vishwa/i);
 });

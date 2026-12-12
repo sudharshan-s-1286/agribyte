@@ -5,18 +5,18 @@ export function FormField({ id, label, error, hint, children, className = '' }) 
   const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
 
   return (
-    <div className={['flex flex-col gap-1', className].join(' ')}>
-      <label htmlFor={id} className="text-sm font-medium text-slate-800">
+    <div className={['flex flex-col gap-1.5', className].join(' ')}>
+      <label htmlFor={id} className="text-sm font-semibold text-ink">
         {label}
       </label>
       {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': describedBy })}
       {hint && !error ? (
-        <p id={hintId} className="text-xs text-slate-500">
+        <p id={hintId} className="text-xs text-ink-muted">
           {hint}
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} className="text-xs font-medium text-red-600" role="alert">
+        <p id={errorId} className="text-xs font-medium text-[#8C2F2B]" role="alert">
           {error}
         </p>
       ) : null}
