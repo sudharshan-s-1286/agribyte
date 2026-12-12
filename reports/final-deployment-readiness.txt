@@ -9,5 +9,5 @@ AgriByte friend-revision final deployment readiness
 7. Build: backend/frontend builds not fully verified due to missing optional rollup deps (reinstalled).
 8. Deployment: separate staging services required; do not overwrite agribyte-api/agribyte-ai production.
 9. Blockers: Atlas IP allowlist; document proxy test failure; SonarCloud gate not confirmed.
-10. Commit: a9baecc pushed to origin/friend-revision.
+10. Commit: 7474cd3 pushed to origin/friend-revision.
 11. Production not deployed; PR #1 not merged.
